@@ -82,7 +82,7 @@ namespace KRPC.Bridge.Model
         internal const long MotifGuardHold = 1L << 23;             // fallback held after a guard
         internal const long MotifWriteFallback = 1L << 24;         // armed, not written this step
         internal const long MotifFlyByWireMissed = 1L << 25;       // last decision never reached fly-by-wire
-        // M4 (chantier 11): 26-31, mode 1 pitch/yaw (leased gimbals + RCS through ctrlState).
+        // M4: 26-31, mode 1 pitch/yaw (leased gimbals + RCS through ctrlState).
         internal const long MotifPitchYawReferenceOld = 1L << 26;  // reference older than 0.3 s of game time
         internal const long MotifContact = 1L << 27;               // Landed/Splashed, or an impossible demand
         internal const long MotifGimbalAuthority = 1L << 28;       // actuator authority unavailable (owner, vessel)
@@ -898,6 +898,77 @@ namespace KRPC.Bridge.Model
         internal static bool RollSurfaceGate (int options, int answeringAxes, bool neutralized)
         {
             return (options & OptionFamilyBlocking) != 0 && (answeringAxes & 2) != 0 && !neutralized;
+        }
+
+        /// <summary>
+        /// (attitude_surfaces_v1 flag 512): the step at which the surfaces held by their opposed verdict are held
+        /// neutral -- option 1's mechanics (deflectionDirection, put back at BetterLateThanNever) under option 1's own
+        /// conditions on the arming: the option, the loop armed, the Earlyish stage; `heldFlag`, the flag with the
+        /// surface model armed. Independent of what the loop writes: the opposed surface stays neutral whoever writes
+        /// its axes. False without the flag.
+        /// </summary>
+        internal static bool HoldOpposedSurfaces (int options, int mode, int stage, bool heldFlag)
+        {
+            return heldFlag && (options & OptionFamilyBlocking) != 0 && mode == ModeArmed && stage == StageEarlyish;
+        }
+
+        // ------------------------------------------------------------- (attitude_surfaces_v1 flags 128, 256)
+
+        /// <summary>
+        /// the surfaces' roll effectiveness left out of the roll column (their replica's, per unit of
+        /// ctrlState.roll, in absolute value) may be at most this share of the vessel's other roll column (RCS
+        /// and wheels): the roll the loop writes then moves the vessel by 1 +- 0.25 of what its law expects, inside
+        /// the [0.5, 2] band of the scale guard even with a replica twice off. Above it the roll gate holds.
+        /// </summary>
+        internal const double RollShareMax = 0.25;
+
+        /// <summary>
+        /// the unmodeled roll effectiveness `unmodeled` (law unit per unit of roll, &gt;= 0) is within
+        /// RollShareMax of the roll column `column` (the vessel's ctrlState roll column without the surfaces).
+        /// False when not `known` (a surface answering the roll without a fresh replica), the column is zero, or
+        /// anything is not finite. Pure.
+        /// </summary>
+        internal static bool RollShareBounded (bool known, double unmodeled, double column)
+        {
+            if (!known || double.IsNaN (unmodeled) || double.IsInfinity (unmodeled) || unmodeled < 0.0)
+                return false;
+            double c = Math.Abs (column);
+            if (!(c > 0.0) || double.IsInfinity (c))
+                return false;
+            return unmodeled <= RollShareMax * c;
+        }
+
+        /// <summary>
+        /// (flag 256, `rollAloneFree`): NeutralizeSurfaces without the term of a roll the surfaces answer
+        /// written at the last fly-by-wire: only pitch/yaw, written now or then, holds them neutral. Without the
+        /// flag: exactly NeutralizeSurfaces.
+        /// </summary>
+        internal static bool NeutralizeSurfaces (int options, int mode, int stage, int nowAxes,
+            int lastAxes, int answeringAxes, bool rollAloneFree)
+        {
+            if (!rollAloneFree)
+                return NeutralizeSurfaces (options, mode, stage, nowAxes, lastAxes, answeringAxes);
+            return (options & OptionFamilyBlocking) != 0 && mode == ModeArmed &&
+                stage == StageEarlyish && (answeringAxes & 7) != 0 &&
+                ((nowAxes & 5) != 0 || (lastAxes & 5) != 0);
+        }
+
+        /// <summary>
+        /// the roll gate with the surfaces engaged on their proven axes (flag 128: `partialRoll`, an
+        /// engaged surface answers the roll with its roll row left out) and the roll alone freed (flag 256,
+        /// `rollAloneFree`). The un-engaged surfaces answering the roll un-neutralized hold the roll back as
+        /// before, unless (256) `shareBounded` (RollShareBounded of every roll effectiveness left out this step);
+        /// the partially engaged ones hold it back unless `shareBounded`. Neither flag: exactly RollSurfaceGate.
+        /// </summary>
+        internal static bool RollSurfaceGate (int options, int answeringAxes, bool neutralized, bool rollAloneFree,
+            bool partialRoll, bool shareBounded)
+        {
+            bool free = RollSurfaceGate (options, answeringAxes, neutralized);
+            if (!rollAloneFree && !partialRoll)
+                return free;
+            if (rollAloneFree && shareBounded)
+                free = false;
+            return free || (partialRoll && !shareBounded);
         }
     }
 }

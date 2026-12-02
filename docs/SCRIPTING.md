@@ -39,8 +39,13 @@ for row in conn.bridge.plugins:
 ```
 FMRS     ok       1.2.9.6    jump[guid,bool]=True jump[string]=True ...
 OCISLY   ok       1.0.114.0  assembly=OfCourseIStillLoveYou ns=<global> ...
-Trajectories MISSING         no loaded assembly matches 'Trajectories' - mod not installed?
 ```
+
+The rows come in the order the plugins registered (`src/Core/ModRegistry.cs:125`), one per plugin that
+called `ModRegistry.Register`: the two mod wrappers, and `Control`, `Ident` and `Telemetry`, which
+report the stock game they drive (`src/Plugins/Control/ControlAddon.cs:22`,
+`src/Plugins/Ident/IdentAddon.cs:25`, `src/Plugins/Telemetry/TelemetryAddon.cs:23`; their rows are left
+out above). `Stock` and the tower's services do not register.
 
 Write the guard once and mean it. Almost every member of an unavailable service raises
 `RuntimeError`, and doing that check at the top turns a mid-flight failure into a one-line

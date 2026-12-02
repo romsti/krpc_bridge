@@ -12,6 +12,8 @@ WHAT THIS PACKAGE SHIPS
 
     Patches/TowerCatch.cfg       a ModuleManager patch: text written for this project
     Crafts/Tour Catch v5.craft   the tower craft that tower_spawn_v1 puts on the ground
+    Crafts/Tour Catch G.craft    the tower for the 7.5 m core, with its own stronger copies of the arm parts
+    Plugins/KRPC.Bridge.Tower.dll + .xml   the plugin of the services conn.tower and conn.tower_site
     LICENSE, NOTICE, TowerCatch.version, manifest.json
 
 Nothing else. No model, no texture, no part and no file belonging to any mod or to the game
@@ -29,13 +31,19 @@ tower already in a save is removed by the game at load ("missing parts"). Instal
 before this package.
 
     KRPC.Bridge (this repository)
-    MIT License. Its KRPC.Bridge.Tower.dll holds the services that put the tower on the
-    ground and read it (conn.tower_site, conn.tower). Earlier versions of the bridge carried
-    this patch and the craft inside GameData/KRPC.Bridge: with this package, remove them
-    (the deployment tool does), never keep both.
+    MIT License. Its Core (KRPC.Bridge.Core.dll) loads before this package's plugin, which
+    declares the services that put the tower on the ground and read it (conn.tower_site,
+    conn.tower). Earlier versions of the bridge carried this patch, the craft and the plugin
+    inside GameData/KRPC.Bridge: with this package, remove them, never keep both.
 
-    kRPC
-    LGPL v3 or later (service/SpaceCenter: GPL v3). https://github.com/krpc/krpc
+    kRPC 0.8.0
+    https://github.com/krpc/krpc
+    KRPC.dll and KRPC.Core.dll: LGPL v3 or later. KRPC.SpaceCenter.dll: GPL v3 or later.
+    Plugins/KRPC.Bridge.Tower.dll references KRPC.Core.dll and KRPC.SpaceCenter.dll and is
+    linked to them at run time, when KSP loads the copies kRPC installed in
+    GameData/kRPC. None of them is shipped in this package. If you distribute this
+    package together with kRPC, the GPL v3 terms of KRPC.SpaceCenter.dll apply to that
+    combined distribution.
 
     ModuleManager
     CC-BY-SA, ialdabaoth and contributors.

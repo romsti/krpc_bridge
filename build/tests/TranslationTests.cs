@@ -1,5 +1,5 @@
 // -----------------------------------------------------------------------------------
-// Lateral force (chantier 19 suite): tests of AttitudeTranslation.cs, the pure layer that
+// Lateral force: tests of AttitudeTranslation.cs, the pure layer that
 // puts two differential-thrust motif columns and a common gimbal deflection in front of
 // the UNCHANGED AttitudeMath law. The last test flies a barge-like hover (4 engines 750 kN
 // in a +-0.6 m square, nozzles 5.96 m and pivots 3.8 m below the CoM, gimbal 2 deg at the
@@ -2752,6 +2752,57 @@ namespace KRPC.Bridge.Model.Tests
             Check (AttitudeTranslation.Honest (21) && AttitudeTranslation.Honest (39) && !AttitudeTranslation.Honest (7) &&
                 !AttitudeTranslation.Honest (5) && AttitudeTranslation.Computed (55),
                 "honest: bits 16/32 read, bit 4 still read under them");
+            // bit 64 (the wanted nose): only on top of an honest mode that translates.
+            Check (AttitudeTranslation.ValidMode (64 | 23) && AttitudeTranslation.ValidMode (64 | 39) &&
+                AttitudeTranslation.ValidMode (64 | 55), "bit 64: on 23, 39, 55 valid (87, 103, 119)");
+            Check (!AttitudeTranslation.ValidMode (64) && !AttitudeTranslation.ValidMode (64 | 1) &&
+                !AttitudeTranslation.ValidMode (64 | 3) && !AttitudeTranslation.ValidMode (64 | 5) &&
+                !AttitudeTranslation.ValidMode (64 | 7) && !AttitudeTranslation.ValidMode (64 | 21) &&
+                !AttitudeTranslation.ValidMode (64 | 37) && !AttitudeTranslation.ValidMode (64 | 53) &&
+                !AttitudeTranslation.ValidMode (64 | 63) && !AttitudeTranslation.ValidMode (128 | 55),
+                "bit 64: alone, without bit 2, without an honest bit, with 8, and bit 128: refused");
+            Check (AttitudeTranslation.Honest (119) && AttitudeTranslation.Computed (119) &&
+                AttitudeTranslation.RequestTranslates (true, 119, 1.0, 2.0) &&
+                !AttitudeTranslation.RequestTranslates (true, 119, 3.0, 2.0),
+                "bit 64: the mode under it is read as before (honest, computed, live, translates)");
+            Check (AttitudeTranslation.DemandScale (55, false, 12.5) == 1.0 &&
+                AttitudeTranslation.DemandScale (0, false, 12.5) == 1.0 &&
+                AttitudeTranslation.DemandScale (119, false, 12.5) == 12.5 &&
+                AttitudeTranslation.DemandScale (119, true, 12.5) == 1.0,
+                "bit 64: the demand scaled by the step's thrust acceleration, not under the ring, 1 without the bit");
+            {
+                // The gap of a wanted nose: thrustAccel (wanted - nose), whatever the thrust the client saw.
+                var rng = new Random (525);
+                bool gapOk = true, same = true;
+                double[] gap = new double[3], gap0 = new double[3];
+                for (int k = 0; k < 2000; k++) {
+                    double tilt = 0.5 * rng.NextDouble (), az0 = 6.28 * rng.NextDouble ();
+                    double[] up = { Math.Sin (tilt) * Math.Cos (az0), Math.Cos (tilt), Math.Sin (tilt) * Math.Sin (az0) };
+                    double ta = 2.0 + 30.0 * rng.NextDouble ();
+                    // horiz (nose), nose = (0, 1, 0), and a wanted nose a little off it (horizontal).
+                    double[] nh = { -up [1] * up [0], 1.0 - up [1] * up [1], -up [1] * up [2] };
+                    double[] d = { 0.05 * (rng.NextDouble () - 0.5), 0.0, 0.05 * (rng.NextDouble () - 0.5) };
+                    double du = d [0] * up [0] + d [1] * up [1] + d [2] * up [2];
+                    double[] wanted = new double[3], demand = new double[3], total = new double[3];
+                    double scale = AttitudeTranslation.DemandScale (119, false, ta);
+                    for (int r = 0; r < 3; r++) {
+                        wanted [r] = nh [r] + d [r] - du * up [r];
+                        demand [r] = wanted [r] * scale;
+                        total [r] = wanted [r] * ta;
+                    }
+                    double ax, az, det, bx, bz;
+                    if (!AttitudeTranslation.LateralFromGap (demand, up, ta, 0.25, gap, out ax, out az, out det) ||
+                            !AttitudeTranslation.LateralFromGap (total, up, ta, 0.25, gap0, out bx, out bz, out det)) {
+                        gapOk = false;
+                        continue;
+                    }
+                    for (int r = 0; r < 3; r++)
+                        gapOk &= Math.Abs (gap [r] - ta * (wanted [r] - nh [r])) < 1e-9;
+                    same &= ax == bx && az == bz;
+                }
+                Check (gapOk, "bit 64: gap = thrustAccel (wanted nose - nose) on 2000 draws");
+                Check (same, "bit 64: the same lateral as the total acceleration at the step's thrust, to the bit");
+            }
             Check (AttitudeTranslation.ReturnVersionHonest == 3, "return layout 3 with bit 16 or 32");
             Check (AttitudeTranslation.ReasonRcsShared == 1L << 19 && AttitudeTranslation.ReasonRcsModelApprox == 1L << 18,
                 "reason bit 19 (law's RCS pitch/yaw left out) after the unmoved 0-18");

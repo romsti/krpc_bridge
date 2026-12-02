@@ -47,7 +47,7 @@ namespace KRPC.Bridge.Control
         static readonly double[] colX = new double[3], colY = new double[3];
         static readonly double[] authority = new double[3], exact = new double[3], work = new double[3];
 
-        /// <summary>The answer (see docs/API.md, "Gimbal authority per kN"). "" = the active vessel.</summary>
+        /// <summary>The answer (see docs/services/gimbal_authority_v1.md). "" = the active vessel.</summary>
         internal static IList<double> Read (string persistentId)
         {
             Vessel v;

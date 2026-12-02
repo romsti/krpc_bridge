@@ -35,6 +35,8 @@ namespace KRPC.Bridge.Control
         internal const int ResultTopologyChanged = -3;
         internal const int ResultApplyFailed = -4;
         internal const int ResultSuperseded = -5;
+        // the pending frame dropped by a cut of NodeGuardV1 (never without an armed contract).
+        internal const int ResultGuardCut = -6;
 
         sealed class ThrottleLease
         {
@@ -187,6 +189,10 @@ namespace KRPC.Bridge.Control
             for (int i = 0; i < expiredGimbals.Count; i++)
                 RestoreGimbal (expiredGimbals [i]);
 
+            // NodeGuardV1 (born closed: returns at once without a contract or a hold), after the frame of
+            // this step and before what observes, so the captures see its cut.
+            NodeGuardV1.Pump (vessel, physicsTick);
+
             // What observes: the active vessel's DynamicsV3 (and AeroActuatorV1) frame, then
             // the vessels followed by persistentId (double flights), in this order.
             var observer = Observer;
@@ -303,6 +309,8 @@ namespace KRPC.Bridge.Control
             };
             lastAcceptedSequence = sequence;
             lastResult = superseded ? ResultSuperseded : ResultQueued;
+            // an accepted frame of the contract's token is a heartbeat of NodeGuardV1 (nothing without one).
+            NodeGuardV1.OnFrameAccepted (token);
             return (int)applyTick;
         }
 
@@ -326,6 +334,61 @@ namespace KRPC.Bridge.Control
                 // Schema 2 (refactor R3): the vessel the v2 authority drives, NaN without one.
                 controller.Held ? (double)controllerVesselPid : double.NaN
             };
+        }
+
+        // ------------------------------------------- what NodeGuardV1 reads and writes here
+
+        /// <summary>The v2 token is the controller's, held and within its wall lease (a read: nothing expires here).</summary>
+        internal static bool ControllerHolds (string token)
+        {
+            return token != null && controller.Held && token == controller.Token &&
+                controller.ValidReal (Time.realtimeSinceStartup);
+        }
+
+        /// <summary>RequireController for NodeGuardV1's arming: TOKEN_EXPIRED / TOKEN_INVALID as the v2 RPCs.</summary>
+        internal static void RequireControllerToken (string token)
+        {
+            RequireController (token);
+        }
+
+        /// <summary>persistentId of the controller's vessel (0 without a controller).</summary>
+        internal static uint ControllerVesselPid {
+            get { return controller.Held ? controllerVesselPid : 0u; }
+        }
+
+        /// <summary>The engines held by a v2 (or legacy) throttle lease of the active vessel, into a list.</summary>
+        internal static void HeldEngines (List<ModuleEngines> into)
+        {
+            into.Clear ();
+            foreach (var pair in throttleLeases)
+                if (pair.Key != null)
+                    into.Add (pair.Key);
+        }
+
+        /// <summary>
+        /// NodeGuardV1's cut of the engines: every held engine's independent throttle at 0, its lease left as it
+        /// is (its expiry hands it back to the main throttle, which the cut also zeroes). Returns the count.
+        /// </summary>
+        internal static int CutHeldThrottles ()
+        {
+            int n = 0;
+            foreach (var pair in throttleLeases) {
+                if (pair.Key == null)
+                    continue;
+                pair.Key.independentThrottlePercentage = 0f;
+                n++;
+            }
+            return n;
+        }
+
+        /// <summary>NodeGuardV1's cut drops the frame queued under the token (result -6): it would re-light.</summary>
+        internal static bool DropPendingFrame (string token)
+        {
+            if (pendingFrame == null || token == null || pendingFrame.Token != token)
+                return false;
+            pendingFrame = null;
+            lastResult = ResultGuardCut;
+            return true;
         }
 
         /// <summary>
@@ -677,6 +740,9 @@ namespace KRPC.Bridge.Control
 
         static void ClearController (int result, bool restore)
         {
+            // the authority goes: NodeGuardV1 cuts a contract armed with this token (C6) BEFORE the
+            // engines are handed back to the main throttle. Nothing without one.
+            NodeGuardV1.OnControllerCleared (controller.Token);
             controllerTokens.Remember (controller.Token, BridgeErrors.TokenInvalid);
             if (restore)
                 RestoreAll ();
@@ -690,6 +756,7 @@ namespace KRPC.Bridge.Control
 
         internal static void ResetForScene ()
         {
+            NodeGuardV1.ResetForScene ();
             ClearController (ResultTopologyChanged, true);
             observedVesselId = Guid.Empty;
             observedTopologyHash = 0;

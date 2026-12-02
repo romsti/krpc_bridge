@@ -109,7 +109,7 @@ namespace KRPC.Bridge.Telemetry
                         Tuple.Create (states [o + 10], states [o + 11], states [o + 12]),
                         states [o + 13]);
 #if KRPC_07
-                    // kRPC 0.7: SpaceCenter.Wrench is a struct (Force, Torque)
+                    // kRPC 0.7 and 0.8: SpaceCenter.Wrench is a struct (Force, Torque)
                     var force = wrench.Force;
                     var torque = wrench.Torque;
 #else

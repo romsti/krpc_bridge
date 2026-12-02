@@ -69,15 +69,15 @@ namespace KRPC.Bridge.Control
             if (!AttitudeWrite.ValidOptions (options))
                 throw new ArgumentOutOfRangeException (nameof (options), BridgeErrors.Tag (
                     BridgeErrors.UnsupportedMode,
-                    "bits : 1 blocage par famille (D124), 2 vieillissement de l'evidence (D125), " +
-                    "4 iteree WLS non convergee servie (motif 15), 8 cardans tenus au contact (D181), " +
-                    "16 bits 4/8 du masque d'ecriture au coast (D183), 32 couple RCS en vol (D188), " +
-                    "64 bit 16 du masque d'ecriture au boostback (D189), 128 cardans au neutre sans poussee " +
-                    "et colonnes a la poussee qui vient (D237), 256 autorite de translation libre (D246), " +
-                    "512 manette principale au pas physique (D252 K5), 1024 roulis pointe (D252 K6), " +
-                    "2048 anneau de references datees (D252 K7), 4096 allocation moteur par moteur en ombre (D264), " +
-                    "8192 allocation moteur par moteur qui ecrit (D264 etape 2, implique 4096), " +
-                    "16384 RCS tire comme ModuleRCS, commande que le RCS sert (roulis ou tangage/lacet retenu, D267)"));
+                    "bits : 1 blocage par famille, 2 vieillissement de l'evidence, " +
+                    "4 iteree WLS non convergee servie (motif 15), 8 cardans tenus au contact, " +
+                    "16 bits 4/8 du masque d'ecriture au coast, 32 couple RCS en vol, " +
+                    "64 bit 16 du masque d'ecriture au boostback, 128 cardans au neutre sans poussee " +
+                    "et colonnes a la poussee qui vient, 256 autorite de translation libre, " +
+                    "512 manette principale au pas physique, 1024 roulis pointe, " +
+                    "2048 anneau de references datees, 4096 allocation moteur par moteur en ombre, " +
+                    "8192 allocation moteur par moteur qui ecrit (etape 2, implique 4096), " +
+                    "16384 RCS tire comme ModuleRCS, commande que le RCS sert (roulis ou tangage/lacet retenu)"));
             var entry = RequireToken (token);
             if ((options & AttitudeWrite.OptionFamilyBlocking) == 0)
                 RestoreSurfaces (entry);
@@ -207,6 +207,9 @@ namespace KRPC.Bridge.Control
                 // neither asks for the neutralization nor gates the roll (false when the model is off).
                 if (axes == 0 || SurfaceEngaged (e, i))
                     continue;
+                // (flag 512): a surface held neutral by its opposed verdict at this step answers nothing.
+                if (SurfaceHeldOpposed (e, i))
+                    continue;
                 answering |= axes;
                 if (!CanNeutralize (surface))
                     unneutralizable |= axes;
@@ -223,6 +226,15 @@ namespace KRPC.Bridge.Control
         /// </summary>
         static bool HoldSurfacesNeutral (Entry e)
         {
+            return HoldSurfacesNeutral (e, false);
+        }
+
+        /// <summary>
+        /// an earlier change's hold; (flag 512): `opposedOnly`, only the surfaces held by their opposed verdict this step
+        /// (SurfaceHeldOpposed), at a step where option 1 does not neutralize. Same restore, same failure.
+        /// </summary>
+        static bool HoldSurfacesNeutral (Entry e, bool opposedOnly)
+        {
             var field = DirectionField ();
             if (field == null)
                 return false;
@@ -231,6 +243,8 @@ namespace KRPC.Bridge.Control
                     var surface = e.Surfaces [i];
                     if (surface == null || AttitudeGeometry.SurfaceAnsweredAxes (surface) == 0 ||
                             !CanNeutralize (surface) || SurfaceEngaged (e, i))
+                        continue;
+                    if (opposedOnly && !SurfaceHeldOpposed (e, i))
                         continue;
                     object original = field.GetValue (surface);
                     if (original is float && (float)original == 0f)

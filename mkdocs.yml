@@ -1,7 +1,8 @@
 site_name: KRPC.Bridge
 site_description: >-
-  kRPC services for FMRS, OCISLY and Trajectories - three Kerbal Space Program mods
-  with no scriptable interface, made drivable from Python.
+  kRPC services for FMRS and OCISLY - two Kerbal Space Program mods with no
+  scriptable interface, made drivable from Python - and the stock game's flight
+  control and telemetry at the physics rate.
 site_url: https://romsti.github.io/krpc_bridge/
 site_author: romsti
 
@@ -12,9 +13,10 @@ edit_uri: edit/main/docs/
 copyright: MIT. Ships only its own assemblies; nothing is redistributed.
 
 # The site is built FROM the repo's own docs/ folder rather than from a copy.
-# There is one source of truth for every sentence: the same API.md that
-# tools/check_docs.py validates against the C# on every push is the page served
-# here. A doc site that drifts from the repo is worse than no doc site.
+# There is one source of truth for every sentence: the same service pages
+# (docs/services/, indexed by API.md) that tools/check_docs.py validates against
+# the C# on every push are the pages served here. A doc site that drifts from
+# the repo is worse than no doc site.
 docs_dir: docs
 
 theme:
@@ -81,7 +83,33 @@ extra_css:
 nav:
   - Home: index.md
   - Scripting guide: SCRIPTING.md
-  - API reference: API.md
+  - API reference:
+      - Index: API.md
+      - "Conventions": services/conventions.md
+      - "conn.bridge": services/bridge.md
+      - "conn.discovery": services/discovery.md
+      - "conn.ident": services/ident.md
+      - "conn.control: leases, protocol v2": services/control.md
+      - "AttitudeV1": services/attitude_v1.md
+      - "Lateral force": services/translation.md
+      - "SurfaceModelV1": services/surface_model_v1.md
+      - "AttitudeV1 gains": services/attitude_gains_v1.md
+      - "Gimbal authority": services/gimbal_authority_v1.md
+      - "Mount check": services/mount_check_v1.md
+      - "Authority per axis": services/authority_v1.md
+      - "Mass properties": services/mass_properties_v1.md
+      - "PlacementV1": services/placement_v1.md
+      - "NodeGuardV1": services/node_guard_v1.md
+      - "conn.telemetry": services/telemetry.md
+      - "DynamicsV3": services/dynamics_v3.md
+      - "DynamicsExtV1": services/dynamics_ext_v1.md
+      - "ContactV1": services/contact_v1.md
+      - "Legs geometry": services/legs_geometry_v1.md
+      - "conn.stock": services/stock.md
+      - "conn.tower": services/tower.md
+      - "conn.tower_site": services/tower_site.md
+      - "conn.fmrs": services/fmrs.md
+      - "conn.ocisly": services/ocisly.md
   - Architecture: ARCHITECTURE.md
 
 # docs/publishing/ is deliberately absent, from the nav AND from git. Those three files

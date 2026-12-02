@@ -44,7 +44,7 @@ namespace KRPC.Bridge.Model
     // start from the measured deflections, Grondman 2018; Steffensen 2023). Without the flag the
     // arithmetic above is untouched (the Python mirror and the golden vectors do not see it).
     //
-    // K2 (born 0, AttitudeInput.TrimNullColumns; option 128 of AttitudeOptionsV1): a column
+    // Option 128 (born 0, AttitudeInput.TrimNullColumns; option 128 of AttitudeOptionsV1): a column
     // whose own effect at full span e_j is below EffectFloor moves no torque at all (a gimbal with
     // no thrust). Its regularization weight was the floor's, sqrt(gamma) priority 1e-9 / span ~
     // 1e-12: its KKT multiplier, ~1e-24 per degree, never passed KktTolerance, so the active set
@@ -54,7 +54,7 @@ namespace KRPC.Bridge.Model
     // weight, sqrt(gamma): decoupled from every torque row, the WLS then puts it exactly at u_pref
     // (neutral) within its box. The mirror and golden vectors of the option: attitude_v1_golden_trim.json.
     //
-    // K6 (born false, AttitudeInput.RollTargetValid; option 1024 of AttitudeOptionsV1): the ROLL POINTED. The
+    // Option 1024 (born false, AttitudeInput.RollTargetValid; option 1024 of AttitudeOptionsV1): the ROLL POINTED. The
     // roll axis was rate damping only (w_s = 0 on body y): to align the roll (the tower's pins at a catch), the
     // client handed the roll to the kRPC AutoPilot, which aligned it from 14 to 39 deg at RCS +-1 while the lateral
     // force fell to 0.28-0.40 of its authority. With the input, Error[1] is the roll error (RollError: the
@@ -284,10 +284,10 @@ namespace KRPC.Bridge.Model
         // UseTorqueFree (born false: the allocation target is then M_d - M, unchanged).
         internal readonly double[] TorqueFree = new double[3];
         internal bool UseTorqueFree;
-        // K2 (born 0): the leading columns whose null effect gets the zero-span weight toward
+        // Option 128 (born 0): the leading columns whose null effect gets the zero-span weight toward
         // UPref (see the header). 0: the regularization of before, bit for bit.
         internal int TrimNullColumns;
-        // K6 (born false): Error[1] is a roll error (RollError) the roll reference follows (see the header).
+        // Option 1024 (born false): Error[1] is a roll error (RollError) the roll reference follows (see the header).
         // False: the roll is rate damping, as before.
         internal bool RollTargetValid;
 
@@ -525,31 +525,7 @@ namespace KRPC.Bridge.Model
             st.FilterTorque.Step (inp.Torque, o.TorqueF);
 
             // ------------------------------------------------------ INDI residual
-            // r = delta(w_dot_f) - I^-1 delta(M_f): what the torque increment did not explain.
-            double beta = dt / (g.TauResidual + dt);
-            for (int a = 0; a < 3; a++) {
-                if (st.HavePrevious)
-                    o.Residual [a] = (o.OmegaDotF [a] - st.PrevOmegaDotF [a])
-                        - (o.TorqueF [a] - st.PrevTorqueF [a]) / inp.Inertia [a];
-                else
-                    o.Residual [a] = 0.0;
-            }
-            if (st.HavePrevious) {
-                if (!st.HaveResidualF) {
-                    for (int a = 0; a < 3; a++)
-                        st.ResidualF [a] = o.Residual [a];
-                    st.HaveResidualF = true;
-                } else {
-                    for (int a = 0; a < 3; a++)
-                        st.ResidualF [a] = st.ResidualF [a] + beta * (o.Residual [a] - st.ResidualF [a]);
-                }
-            }
-            for (int a = 0; a < 3; a++) {
-                o.ResidualF [a] = st.ResidualF [a];
-                st.PrevOmegaDotF [a] = o.OmegaDotF [a];
-                st.PrevTorqueF [a] = o.TorqueF [a];
-            }
-            st.HavePrevious = true;
+            IndiResidual (g, inp, st, o, dt);
 
             // --------------------------------------------------------- authority
             // a mapped gimbal module's local columns fall when its pivots clamp (box
@@ -620,7 +596,7 @@ namespace KRPC.Bridge.Model
             }
 
             // ------------------------------------------ reference and pseudo-control
-            // K6 (born false): the roll's own limit, read only with a roll target.
+            // Option 1024 (born false): the roll's own limit, read only with a roll target.
             double omegaMaxRoll = inp.OmegaMaxAxis [1] > 0.0 ? inp.OmegaMaxAxis [1] : omegaMax;
             for (int a = 0; a < 3; a++) {
                 double ws = a == 1 ? (inp.RollTargetValid ? SqrtReference (inp.Error [1], o.Alpha [1], g.Eta,
@@ -645,6 +621,49 @@ namespace KRPC.Bridge.Model
             }
 
             // ------------------------------------------------------ allocation (WLS)
+            Allocate (g, inp, st, work, o, n, dt);
+
+            // ------------------------------------------------------- hedge (PCH)
+            Hedge (g, inp, st, o, n, dt, omegaMax);
+            o.AxisGuardMask = AxisGuardMask (o);
+            o.Computed = true;
+        }
+
+        // Step: the residual of the incremental dynamics, r = delta(w_dot_f) - I^-1 delta(M_f), and its filter.
+        static void IndiResidual (AttitudeGains g, AttitudeInput inp, AttitudeLawState st, AttitudeOutput o,
+            double dt)
+        {
+            // r = delta(w_dot_f) - I^-1 delta(M_f): what the torque increment did not explain.
+            double beta = dt / (g.TauResidual + dt);
+            for (int a = 0; a < 3; a++) {
+                if (st.HavePrevious)
+                    o.Residual [a] = (o.OmegaDotF [a] - st.PrevOmegaDotF [a])
+                        - (o.TorqueF [a] - st.PrevTorqueF [a]) / inp.Inertia [a];
+                else
+                    o.Residual [a] = 0.0;
+            }
+            if (st.HavePrevious) {
+                if (!st.HaveResidualF) {
+                    for (int a = 0; a < 3; a++)
+                        st.ResidualF [a] = o.Residual [a];
+                    st.HaveResidualF = true;
+                } else {
+                    for (int a = 0; a < 3; a++)
+                        st.ResidualF [a] = st.ResidualF [a] + beta * (o.Residual [a] - st.ResidualF [a]);
+                }
+            }
+            for (int a = 0; a < 3; a++) {
+                o.ResidualF [a] = st.ResidualF [a];
+                st.PrevOmegaDotF [a] = o.OmegaDotF [a];
+                st.PrevTorqueF [a] = o.TorqueF [a];
+            }
+            st.HavePrevious = true;
+        }
+
+        // Step: the weighted least squares of the allocation, solved in the actuators' box, and its saturation.
+        static void Allocate (AttitudeGains g, AttitudeInput inp, AttitudeLawState st, AttitudeWork work,
+            AttitudeOutput o, int n, double dt)
+        {
             int m = 3 + n;
             work.Resize (m, n);
             double sqrtGamma = Math.Sqrt (g.Gamma);
@@ -667,7 +686,7 @@ namespace KRPC.Bridge.Model
                 if (span > 1e-9) {
                     double eff = Math.Sqrt (eff2) * span;
                     if (j < inp.TrimNullColumns && eff < g.EffectFloor) {
-                        // K2 (born 0): a dead column, regularized for real toward u_pref.
+                        // Option 128 (born 0): a dead column, regularized for real toward u_pref.
                         wu = sqrtGamma;
                         o.NullColumnsTrimmed++;
                     } else {
@@ -711,8 +730,12 @@ namespace KRPC.Bridge.Model
             st.SaturationHighSeconds = o.SaturationFraction > 0.5
                 ? st.SaturationHighSeconds + dt : 0.0;
             o.SaturationGuard = st.SaturationHighSeconds > 1.0;
+        }
 
-            // ------------------------------------------------------- hedge (PCH)
+        // Step: the hedge (PCH) of what the allocation could not give, and the per-axis saturation guard (M3).
+        static void Hedge (AttitudeGains g, AttitudeInput inp, AttitudeLawState st, AttitudeOutput o, int n,
+            double dt, double omegaMax)
+        {
             double leak = dt / g.TauPch;
             for (int a = 0; a < 3; a++) {
                 double achieved = 0.0;
@@ -738,8 +761,6 @@ namespace KRPC.Bridge.Model
                     ? st.AxisSaturationHigh [a] + dt : 0.0;
                 o.AxisSaturationGuard [a] = st.AxisSaturationHigh [a] > g.GuardSaturationSeconds;
             }
-            o.AxisGuardMask = AxisGuardMask (o);
-            o.Computed = true;
         }
 
         /// <summary>Bit 3a residual, 3a+1 omega, 3a+2 saturation, body axis a.</summary>

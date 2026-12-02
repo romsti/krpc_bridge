@@ -53,7 +53,7 @@ namespace KRPC.Bridge.Telemetry
         /// <summary>A leg is deployed when its position is within this of deployedPosition (KSP's own test).</summary>
         const float DeployedTolerance = 0.01f;
 
-        /// <summary>The answer (docs/API.md, "Legs geometry"). "" = the active vessel; not loaded: found 0, no row.</summary>
+        /// <summary>The answer (docs/services/legs_geometry_v1.md). "" = the active vessel; not loaded: found 0, no row.</summary>
         internal static IList<double> Read (string persistentId)
         {
             Vessel v;

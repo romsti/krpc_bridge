@@ -6,7 +6,7 @@ rem    build.cmd                            find KSP by itself, build to dist\
 rem    build.cmd deploy                     ... and copy into GameData
 rem    build.cmd "D:\Games\KSP_1.12.5"      use that install, and remember it
 rem    build.cmd "D:\Games\KSP_1.12.5" deploy
-rem    build.cmd verify                     what CI runs: type-check, tests, docs - no KSP
+rem    build.cmd verify                     what CI runs: type-check, tests, docs, ratchets - no KSP
 rem    build.cmd forget                     drop the remembered KSP path
 rem
 rem  Every DLL is stamped with the commit it was built from (tools\build_stamp.py), and the
@@ -59,27 +59,27 @@ echo === 1b/4 AttitudeV1 maths + reflection-cache tests (no KSP needed) ===
 rem  WLS against a brute-force QP, reference/hedge/filter properties, QW6 readers against
 rem  the legacy ones; rewrites build\tests\golden\attitude_v1_golden.json (deterministic).
 dotnet run --project "%REPO%build\tests\AttitudeTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 
 echo.
 echo === 1c/4 FMRS dropped-stage table tests (no KSP needed) ===
 rem  DroppedStagesV1: the ledger that binds each FMRS entry to its staging and separation,
 rem  replayed event by event (a first campaign flight, a Dres lander, a revert), and its wire format.
 dotnet run --project "%REPO%build\tests\fmrs\FmrsTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 
 echo.
 echo === 1d/4 manifest tests (no KSP needed) ===
 rem  conn.bridge.manifest_v1: build stamp read back, services, layout constants, header verdict.
 dotnet run --project "%REPO%build\tests\manifest\ManifestTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 
 echo.
 echo === 1e/4 Core v2 tests: recorder, lease, clock, bits, frames (no KSP needed) ===
 rem  The frame Recorder against a verbatim copy of the LinkedList rings it replaced, the Lease
 rem  against the legacy float arithmetic, bit for bit.
 dotnet run --project "%REPO%build\tests\core\CoreTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 
 echo.
 echo === 1f/4 Tower hinge lock at rest tests (no KSP needed) ===
@@ -87,14 +87,14 @@ rem  HingeRestWatch (conn.tower.hinge_lock_at_rest_v1): the turning point of a v
 rem  on the physics step (a recorded flight), the time limit, the order of the tests; its layout declared
 rem  into the real LayoutRegistry.
 dotnet run --project "%REPO%build\tests\tower\TowerTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 
 echo.
 echo === 1g/4 ContactV1 latch tests (no KSP needed) ===
 rem  ContactLatch (conn.telemetry.contact_v1, refactor lot 3): touchdown, every leg, all legs, Landed,
 rem  the LANDED situation, a bounce, a body contact, a collision alone, a rescan, no allocation per step.
 dotnet run --project "%REPO%build\tests\contact\ContactTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 
 echo.
 echo === 1h/4 staging lock tests (no KSP needed) ===
@@ -102,7 +102,7 @@ rem  StagingLocks (conn.stock.stage_in_frame_v2, staging_locks_v1): which input 
 rem  staging, and that the focus lock KSP sets while its window is in the background stops no
 rem  staging asked by a program, while the Alt+L lock and every other one still do.
 dotnet run --project "%REPO%build\tests\stock\StockTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 
 echo.
 echo === 2/4  locating KSP ===
@@ -132,7 +132,7 @@ if not exist "!KSP!\GameData\kRPC\KRPC.Core.dll" (
   echo   Contents of GameData\kRPC:
   dir /b "!KSP!\GameData\kRPC\*.dll" 2>nul
   echo.
-  echo   Install kRPC 0.7.0 there, or point at another copy:
+  echo   Install kRPC 0.8.0 there, or point at another copy:
   echo       .\build.cmd "path\to\other\KSP"
   goto :failed
 )
@@ -195,7 +195,6 @@ for %%N in (
   Plugins\KRPC.Bridge.Ident.dll
   Plugins\KRPC.Bridge.Ocisly.dll
   Plugins\KRPC.Bridge.Stock.dll
-  Plugins\KRPC.Bridge.Trajectories.dll
 ) do (
   if not exist "%DIST%\%%N" (
     echo   MISSING FROM dist: %%N
@@ -211,7 +210,10 @@ rem  The tower's plugin is scanned with the bridge's: kRPC scans every loaded as
 set "SCANARGS="
 for %%F in ("%DIST%\*.dll" "%DIST%\Plugins\*.dll" "%DIST_TOWER%\Plugins\*.dll") do set "SCANARGS=!SCANARGS! "%%~fF""
 dotnet run --project "%REPO%build\scan\Scan.csproj" -c Release -v quiet -- "!KSP!" !SCANARGS!
-if errorlevel 1 (
+rem  Any exit code but 0, not "errorlevel 1": a .NET process killed by an unhandled exception exits with a
+rem  NEGATIVE code, which "if errorlevel 1" (1 or more) lets through. That is how the scanner of 2.x, which
+rem  called kRPC 0.8's GetServices(errors, warnings) with one argument, crashed and the build went on.
+if not "!errorlevel!"=="0" (
   echo.
   echo   SIGNATURE OR MANIFEST CHECK FAILED - do NOT deploy this build.
   echo   A bad signature would disable the entire kRPC server in game.
@@ -220,9 +222,9 @@ if errorlevel 1 (
 
 echo.
 echo === manifest: sha256 of every shipped file of each package, the commit, clean or dirty ===
-python "%REPO%tools\manifest.py" --package KRPC.Bridge --stamp "%REPO%obj\BridgeStamp.json" --dist "%DIST%"
+python "%REPO%tools\manifest.py" --package KRPC.Bridge --stamp "%REPO%obj\BridgeStamp.json" --dist "%DIST%" --krpc-version "!KSP!\GameData\kRPC\kRPC.version"
 if errorlevel 1 goto :failed
-python "%REPO%tools\manifest.py" --package TowerCatch --stamp "%REPO%obj\BridgeStamp.json" --dist "%DIST_TOWER%"
+python "%REPO%tools\manifest.py" --package TowerCatch --stamp "%REPO%obj\BridgeStamp.json" --dist "%DIST_TOWER%" --krpc-version "!KSP!\GameData\kRPC\kRPC.version"
 if errorlevel 1 goto :failed
 
 if /I not "!DEPLOY!"=="deploy" goto :done
@@ -272,36 +274,42 @@ exit /b 0
 :verify
 rem  The same steps as CI (.github\workflows\build.yml), in the same order. Keep them in step.
 echo.
-echo === 1/5  type-check against stubs (no KSP needed) ===
+echo === 1/6  type-check against stubs (no KSP needed) ===
 dotnet build "%REPO%build\verify\Verify.csproj" -v minimal --nologo
 if errorlevel 1 goto :failed
 echo.
-echo === 2/5  tests without KSP: AttitudeV1, FMRS table, manifest, Core v2, Tower, ContactV1, staging locks ===
+echo === 2/6  tests without KSP: AttitudeV1, FMRS table, manifest, Core v2, Tower, ContactV1, staging locks ===
 dotnet run --project "%REPO%build\tests\AttitudeTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 dotnet run --project "%REPO%build\tests\fmrs\FmrsTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 dotnet run --project "%REPO%build\tests\manifest\ManifestTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 dotnet run --project "%REPO%build\tests\core\CoreTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 dotnet run --project "%REPO%build\tests\tower\TowerTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 dotnet run --project "%REPO%build\tests\contact\ContactTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 dotnet run --project "%REPO%build\tests\stock\StockTests.csproj" -c Release -v quiet
-if errorlevel 1 goto :failed
+if not "!errorlevel!"=="0" goto :failed
 echo.
-echo === 3/5  the signature scanner compiles ===
+echo === 3/6  the signature scanner compiles ===
 dotnet build "%REPO%build\scan\Scan.csproj" -v minimal --nologo
 if errorlevel 1 goto :failed
 echo.
-echo === 4/5  build tools: stamp, manifest, package (unit tests) ===
+echo === 4/6  build tools: stamp, manifest, package (unit tests) ===
 python -m unittest discover -s "%REPO%tools" -p "test_*.py"
 if errorlevel 1 goto :failed
 echo.
-echo === 5/5  docs match the code ===
+echo === 5/6  docs match the code ===
 python "%REPO%tools\check_docs.py"
+if errorlevel 1 goto :failed
+echo.
+echo === 6/6  ratchets: C# file and method sizes, kRPC members documented, List not array, layouts in the golden ===
+rem  tools\check_ratchets.py against build\ratchets.json: numbers that may only go down. When one goes down, lower
+rem  its line in the same commit: python tools\check_ratchets.py --write (which refuses to raise anything).
+python "%REPO%tools\check_ratchets.py"
 if errorlevel 1 goto :failed
 echo.
 echo Verified. This produces NOTHING usable in game - the type-check links the stubs in

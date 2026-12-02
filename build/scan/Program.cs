@@ -179,7 +179,73 @@ namespace KRPC.Bridge.Scan
             var scan = RunScanner (krpcCoreAssembly);
             if (scan != 0)
                 return scan;
+            var clashes = CheckServiceNamesFreeOfKrpc (loadedTargets, krpcDirectory);
+            if (clashes != 0)
+                return clashes;
             return CheckManifest (loadedTargets);
+        }
+
+        /// <summary>
+        /// No service of the targets may have the name of one of kRPC's own services, to the case.
+        ///
+        /// The scanner above sees only the targets and SpaceCenter (the context): kRPC's optional service
+        /// assemblies are not loaded (their mods may be absent). In game they are, and kRPC 0.8 refuses a
+        /// service declared by two classes, and two names equal but for the case (#1325): with its error
+        /// isolation (#1345) both services would be left out. That is what made 3.0.0 retire the bridge's
+        /// Trajectories plugin: kRPC 0.8 ships KRPC.Trajectories.dll, the same name. The
+        /// names of kRPC's own services are read from the schema files it ships next to its DLLs
+        /// (GameData/kRPC/KRPC.*.json, one top-level key per service), so nothing is loaded for them and
+        /// nothing is hard-coded; the targets' names are read from their KRPCService attributes.
+        /// </summary>
+        static int CheckServiceNamesFreeOfKrpc (List<Assembly> targets, string krpcDirectory)
+        {
+            var krpc = new Dictionary<string, string> (StringComparer.OrdinalIgnoreCase);
+            foreach (var schema in Directory.GetFiles (krpcDirectory, "KRPC.*.json")) {
+                try {
+                    using (var document = System.Text.Json.JsonDocument.Parse (File.ReadAllText (schema))) {
+                        if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+                            continue;
+                        foreach (var service in document.RootElement.EnumerateObject ())
+                            krpc [service.Name] = Path.GetFileName (schema);
+                    }
+                } catch (Exception e) {
+                    Console.Error.WriteLine ("could not read kRPC's schema " + Path.GetFileName (schema) + ": " + e.Message);
+                    return 1;
+                }
+            }
+            Console.WriteLine ();
+            if (krpc.Count == 0) {
+                Console.WriteLine ("service names: no GameData/kRPC/KRPC.*.json schema (kRPC 0.7 or older ships none), not checked.");
+                return 0;
+            }
+            var clashes = new List<string> ();
+            foreach (var assembly in targets) {
+                Type[] types;
+                try {
+                    types = assembly.GetTypes ();
+                } catch (ReflectionTypeLoadException e) {
+                    types = e.Types.Where (t => t != null).ToArray ();
+                }
+                foreach (var type in types) {
+                    foreach (var attribute in type.GetCustomAttributesData ()) {
+                        if (attribute.AttributeType.Name != "KRPCServiceAttribute")
+                            continue;
+                        var name = type.Name;
+                        foreach (var named in attribute.NamedArguments)
+                            if (named.MemberName == "Name" && named.TypedValue.Value is string given && given.Length > 0)
+                                name = given;
+                        string owner;
+                        if (krpc.TryGetValue (name, out owner))
+                            clashes.Add (assembly.GetName ().Name + ": service '" + name + "' (" + type.FullName
+                                         + ") has the name of kRPC's own service in " + owner);
+                    }
+                }
+            }
+            Console.WriteLine ("service names: " + krpc.Count + " of kRPC's own (GameData/kRPC/KRPC.*.json), "
+                               + clashes.Count + " clash(es) with the targets");
+            foreach (var clash in clashes)
+                Console.Error.WriteLine ("  " + clash);
+            return clashes.Count == 0 ? 0 : 1;
         }
 
         /// <summary>
@@ -285,17 +351,24 @@ namespace KRPC.Bridge.Scan
             }
 
             var errors = new List<string> ();
+            var warnings = new List<string> ();
             object services;
             try {
                 // The optional IList<string> parameter is the whole point: with it the
-                // scanner COLLECTS errors instead of throwing on the first one.
-                services = getServices.GetParameters ().Length == 1
-                    ? getServices.Invoke (null, new object[] { errors })
-                    : getServices.Invoke (null, null);
+                // scanner COLLECTS errors instead of throwing on the first one. kRPC 0.8 adds a
+                // second optional list, the warnings (GetServices(errors, warnings)); 0.6 and 0.7
+                // have the errors alone. Any further optional parameter keeps its default.
+                var parameters = getServices.GetParameters ();
+                var arguments = new object [parameters.Length];
+                for (int i = 0; i < parameters.Length; i++)
+                    arguments [i] = i == 0 ? errors : i == 1 ? (object) warnings : Type.Missing;
+                services = getServices.Invoke (null, arguments.Length == 0 ? null : arguments);
             } catch (TargetInvocationException e) {
                 Console.Error.WriteLine ("scanner threw: " + (e.InnerException ?? e).Message);
                 return 1;
             }
+            foreach (var warning in warnings)
+                Console.WriteLine ("scanner warning: " + warning);
 
             var table = services as IDictionary;
             if (table != null) {

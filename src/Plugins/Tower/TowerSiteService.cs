@@ -74,7 +74,7 @@ namespace KRPC.Bridge.Tower
         /// orientation of the towers Kerbal Konstructs launched with a spawn yaw of 0, any other
         /// heading turns it about the local vertical by (headingDeg - 90) clockwise. The altitude is
         /// computed: every collider at or above the highest terrain under its own footprint, the
-        /// lowest one on it, no margin (see docs/API.md). Returns the new persistentId (decimal).
+        /// lowest one on it, no margin (see docs/services/tower_site.md). Returns the new persistentId (decimal).
         /// Refused: [WRONG_SCENE] outside the Space Center; [NOT_FOUND] no such craft;
         /// [NOT_A_TOWER] its root is not TG.TowerBase; [OCCUPIED] a landed vessel within the two
         /// extents; [SAVE_DISABLED] the game cannot save; [REFUSED] terrain under the sea, or a root

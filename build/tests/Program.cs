@@ -38,6 +38,10 @@ namespace KRPC.Bridge.Model.Tests
             TestStepAllocatesExactlyWhenAuthorityIsAmple ();
             TestHedgeGrowsUnderSaturationAndLeaks ();
             TestStepRejectsNonFiniteInput ();
+            // NodeGuardV1's pure contract (NodeGuard.cs). Writes nothing into the golden vectors.
+            int guardChecks;
+            failures += NodeGuardTests.Run (out guardChecks);
+            checks += guardChecks;
             TestTickGapRestartsFilters ();
             TestFilteredWithoutReference ();
 
@@ -53,7 +57,7 @@ namespace KRPC.Bridge.Model.Tests
             checks += reflectionChecks;
             failures += reflectionFailures;
 
-            // Lateral force (chantier 19 suite): the pure layer in front of the law. Writes
+            // Lateral force: the pure layer in front of the law. Writes
             // nothing into the golden vectors (the law and its mirror are unchanged); the free
             // authority's (option 256) go to their own file.
             int translationChecks;
@@ -123,6 +127,40 @@ namespace KRPC.Bridge.Model.Tests
             checks += ownershipChecks;
             failures += ownershipFailures;
 
+            // the mount check (MountCheck.cs) and the guard of mode flag 64. Writes nothing into the golden vectors.
+            int mountChecks;
+            int mountFailures = MountCheckTests.Run (out mountChecks);
+            checks += mountChecks;
+            failures += mountFailures;
+
+            // the surfaces engaged on their proven axes (flag 128), the roll alone (flag 256). Writes nothing
+            // into the golden vectors.
+            int provenRowsChecks;
+            int provenRowsFailures = ProvenRowsTests.Run (out provenRowsChecks);
+            checks += provenRowsChecks;
+            failures += provenRowsFailures;
+
+            // the opposed surfaces held neutral (flag 512 with 64). Writes nothing into the golden vectors.
+            int opposedHeldChecks;
+            int opposedHeldFailures = OpposedHeldTests.Run (out opposedHeldChecks);
+            checks += opposedHeldChecks;
+            failures += opposedHeldFailures;
+            // PlacementV1: the re-entry bench's pure part (Model/Placement.cs). Writes nothing into the golden vectors.
+            int placementChecks;
+            int placementFailures = PlacementTests.Run (out placementChecks);
+            checks += placementChecks;
+            failures += placementFailures;
+
+            // authority_v1 (B-1) and mass_properties_v1 (B-5), the pure parts. Write nothing into the golden vectors.
+            int w25AuthorityChecks;
+            int w25AuthorityFailures = AuthorityTests.Run (out w25AuthorityChecks);
+            checks += w25AuthorityChecks;
+            failures += w25AuthorityFailures;
+            int massChecks;
+            int massFailures = MassPropertiesTests.Run (out massChecks);
+            checks += massChecks;
+            failures += massFailures;
+
             // the contact hold of option 8 (pure rule). Writes nothing into the golden vectors.
             int holdChecks;
             int holdFailures = ContactHoldTests.Run (out holdChecks);
@@ -176,14 +214,14 @@ namespace KRPC.Bridge.Model.Tests
             checks += rollTargetChecks;
             failures += rollTargetFailures;
 
-            // option 2048, the reference ring (ReferenceRing.cs: validation, interpolation, K5's ramp under the
+            // option 2048, the reference ring (ReferenceRing.cs: validation, interpolation, option 512's ramp under the
             // ring). Its golden vectors go to their own file.
             int ringChecks;
             int ringFailures = ReferenceRingTests.Run (out ringChecks);
             checks += ringChecks;
             failures += ringFailures;
 
-            // options 4096 and 8192, the engine-by-engine allocation in shadow and writing
+            // steps 1 and 2: options 4096 and 8192, the engine-by-engine allocation in shadow and writing
             // (EngineAllocation.cs). Its golden vectors go to their own file (the law's do not change).
             int allocationChecks;
             int allocationFailures = EngineAllocationTests.Run (out allocationChecks);
@@ -196,6 +234,12 @@ namespace KRPC.Bridge.Model.Tests
             int rcsFailures = RcsCombinedTests.Run (out rcsChecks);
             checks += rcsChecks;
             failures += rcsFailures;
+
+            // attitude_gains_v1, the pure part (AttitudeGainsLayout.cs). Writes nothing into the golden vectors.
+            int gainsChecks;
+            int gainsFailures = AttitudeGainsTests.Run (out gainsChecks);
+            checks += gainsChecks;
+            failures += gainsFailures;
 
             Directory.CreateDirectory (Path.GetDirectoryName (golden));
             WriteGolden (golden);

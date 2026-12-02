@@ -37,6 +37,8 @@ namespace UnityEngine
     public class Component : Object
     {
         public GameObject gameObject { get { return null; } }
+        // (mass_properties_v1): real UnityEngine.Component.transform (property).
+        public Transform transform { get { return null; } }
     }
     // Real: UnityEngine.Collider : Component (PhysicsModule).
     public class Collider : Component { }
@@ -173,6 +175,8 @@ public struct Vector3d
     public Vector3d (double x, double y, double z) { this.x = x; this.y = y; this.z = z; }
     public static Vector3d zero { get { return new Vector3d (0, 0, 0); } }
     public static Vector3d operator + (Vector3d a, Vector3d b) { return new Vector3d (a.x + b.x, a.y + b.y, a.z + b.z); }
+    // PlacementV1: real operator - (Vector3d, Vector3d), KSP 1.12.5.
+    public static Vector3d operator - (Vector3d a, Vector3d b) { return new Vector3d (a.x - b.x, a.y - b.y, a.z - b.z); }
 }
 
 // ------------------------------------------------- KSP (Assembly-CSharp, global namespace)
@@ -251,11 +255,44 @@ public class Vessel : UnityEngine.MonoBehaviour
     public Vector3d srf_velocity;
     public Vector3d obt_velocity;
     public double altitude;
+    // PlacementV1: real public fields, KSP 1.12.5 (ksp_knowledge get_member, installed Assembly-CSharp).
+    public bool easingInToSurface;
+    public double dynamicPressurekPa;
+    public double latitude;
+    public double longitude;
+    // (NodeGuardV1): real public Vector3d CoMD and public OrbitDriver orbitDriver (fields, ksp_knowledge).
+    public Vector3d CoMD;
+    public OrbitDriver orbitDriver;
+    // (authority_v1, mass_properties_v1): real public fields Part rootPart, double mach, double
+    // staticPressurekPa, and public Part GetReferenceTransformPart () (ksp_knowledge get_member, installed
+    // Assembly-CSharp). Real totalMass is a double (get_member); the float above is kept for the older readers.
+    public Part rootPart;
+    public double mach;
+    public double staticPressurekPa;
+    public Part GetReferenceTransformPart () { return null; }
 }
 
 // The maneuver-node side of the stock API (Vessel.patchedConicSolver), kept for the type-check.
 public class Orbit
 {
+    // PlacementV1: real public fields and methods, KSP 1.12.5 (ksp_knowledge get_member / decompile_member).
+    public double semiMajorAxis;
+    public double eccentricity;
+    public double inclination;
+    public double LAN;
+    public double argumentOfPeriapsis;
+    public double meanAnomalyAtEpoch;
+    public void UpdateFromStateVectors (Vector3d pos, Vector3d vel, CelestialBody refBody, double UT) { }
+    public void SetOrbit (double inc, double e, double sma, double lan, double argPe, double mEp, double t, CelestialBody body) { }
+    public Vector3d getPositionAtUT (double UT) { return Vector3d.zero; }
+    // (NodeGuardV1): real public Vector3d GetVel() (KSP 1.12.5, ksp_knowledge get_member).
+    public Vector3d GetVel () { return Vector3d.zero; }
+}
+
+// (NodeGuardV1): real public class OrbitDriver : MonoBehaviour, public double lastTrackUT (decompiled).
+public class OrbitDriver : UnityEngine.MonoBehaviour
+{
+    public double lastTrackUT;
 }
 
 public class ManeuverNode
@@ -289,6 +326,8 @@ public class FlightInputHandler : UnityEngine.MonoBehaviour
 {
     public static FlightInputHandler fetch;
     public bool precisionMode;
+    // (NodeGuardV1): real public static FlightCtrlState state (KSP 1.12.5, ksp_knowledge get_member).
+    public static FlightCtrlState state = new FlightCtrlState ();
 }
 
 // Real: ITorqueProvider.GetPotentialTorque(out Vector3 pos, out Vector3 neg), kN.m.
@@ -358,6 +397,19 @@ public class Part : UnityEngine.MonoBehaviour
     public bool hasLiftModule;
     public bool bodyLiftOnlyUnattachedLiftActual;
     public ILiftProvider bodyLiftOnlyProvider;
+    // (mass_properties_v1). Real, KSP 1.12.5: public double physicsMass (get_member); public float mass
+    // (Part.UpdateMass decompiled: prefabMass + moduleMass, floats); public float GetResourceMass () (get_member,
+    // decompiled); public Part parent, public List<Part> children (get_member), public int inverseStage (read by
+    // the Tower plugin in the real build; get_member answered neighbours for parent and inverseStage).
+    public double physicsMass;
+    public float mass;
+    public float GetResourceMass () { return 0f; }
+    public Part parent;
+    public List<Part> children = new List<Part> ();
+    public int inverseStage;
+    // real public AttachNode srfAttachNode and public AttachNode FindAttachNode (string nodeId) (get_member).
+    public AttachNode srfAttachNode;
+    public AttachNode FindAttachNode (string nodeId) { return null; }
 }
 
 // Real: public interface ILiftProvider (KSP 1.12.5): bool IsLifting { get; } among others.
@@ -561,11 +613,41 @@ public class ModuleRCS : PartModule, ITorqueProvider
     // the PRIVATE world-frame command it stores there and FixedUpdate fires (read by reflection).
     public float EPSILON = 0.05f;
     private UnityEngine.Vector3 inputRot = UnityEngine.Vector3.zero;
+    // (authority_v1): real public FloatCurve atmosphereCurve (KSPField, get_member); realISP is its value at the
+    // part's static pressure (ModuleRCS.CalculateThrust decompiled: thrust proportional to realISP G ispMult).
+    public FloatCurve atmosphereCurve;
     public void GetPotentialTorque (out UnityEngine.Vector3 pos, out UnityEngine.Vector3 neg)
     {
         pos = UnityEngine.Vector3.zero;
         neg = UnityEngine.Vector3.zero;
     }
+}
+
+// (mass_properties_v1). Real, KSP 1.12.5 (ksp_knowledge get_type, decompiled OnStart / OnDecouple):
+// public class AttachNode with public Part attachedPart; public class ModuleDecouplerBase : PartModule with the
+// public fields isDecoupled, isOmniDecoupler, explosiveNodeID (KSPFields) and a non-public AttachNode explosiveNode
+// (set in OnStart from explosiveNodeID); ModuleDecouple and ModuleAnchoredDecoupler derive from it.
+public class AttachNode
+{
+    public Part attachedPart;
+}
+
+public class ModuleDecouplerBase : PartModule
+{
+    public bool isDecoupled;
+    public bool isOmniDecoupler;
+    // Real: public string explosiveNodeID (KSPField, get_member); the field explosiveNode that OnStart sets from it is
+    // NOT public (the real build refused it): the bridge finds the node as OnStart does.
+    public string explosiveNodeID;
+    protected AttachNode explosiveNode;
+}
+
+public class ModuleDecouple : ModuleDecouplerBase
+{
+}
+
+public class ModuleAnchoredDecoupler : ModuleDecouplerBase
+{
 }
 
 public class ModuleReactionWheel : PartModule, ITorqueProvider
@@ -685,8 +767,17 @@ public static class TimeWarp
     public static float CurrentRate { get { return 1f; } }
 }
 
-public static class FlightGlobals
+// Real: public class FlightGlobals : MonoBehaviour, with public static FlightGlobals fetch { get; }.
+public class FlightGlobals : UnityEngine.MonoBehaviour
 {
+    // PlacementV1: real members, KSP 1.12.5 (ksp_knowledge): the instance field bodies (List<CelestialBody>; there is
+    // no static Bodies member -- get_member answered the neighbour "bodies"), SetShipOrbit (the cheat menu's
+    // "Set Orbit"), the static atmosphere helpers (pressure in kPa, density in kg/m^3).
+    public static FlightGlobals fetch { get { return null; } }
+    public List<CelestialBody> bodies = new List<CelestialBody> ();
+    public void SetShipOrbit (int selBodyIndex, double ecc, double sma, double inc, double LAN, double mna, double argPe, double ObT) { }
+    public static double getStaticPressure (double altitude, CelestialBody body) { return 0.0; }
+    public static double getAtmDensity (double pressure, double temperature, CelestialBody body) { return 0.0; }
     public static Vessel ActiveVessel { get { return null; } }
     public static bool ready { get { return false; } }
     public static List<Vessel> Vessels = new List<Vessel> ();
@@ -827,6 +918,10 @@ public class Planetarium : UnityEngine.MonoBehaviour
 {
     public static Planetarium fetch;
     public static double GetUniversalTime () { return 0.0; }
+    // (NodeGuardV1): real public static Vector3d right/up/forward = Rotation x the unit axes (decompiled).
+    public static Vector3d right { get { return new Vector3d (1, 0, 0); } }
+    public static Vector3d up { get { return new Vector3d (0, 1, 0); } }
+    public static Vector3d forward { get { return new Vector3d (0, 0, 1); } }
 }
 
 public class AvailablePart
@@ -856,6 +951,16 @@ public class CelestialBody : UnityEngine.MonoBehaviour
     public double GetLatitude (Vector3d worldPos) { return 0.0; }
     public double GetLongitude (Vector3d worldPos) { return 0.0; }
     public double TerrainAltitude (double latitude, double longitude, bool allowNegative = false) { return 0.0; }
+    // PlacementV1: real public members, KSP 1.12.5 (ksp_knowledge get_member, installed Assembly-CSharp).
+    public double Radius;
+    public double gravParameter;
+    public double sphereOfInfluence;
+    public bool rotates;
+    public bool atmosphere;
+    public double atmosphereDepth;
+    public Vector3d zUpAngularVelocity;
+    public Vector3d GetWorldSurfacePosition (double lat, double lon, double alt) { return Vector3d.zero; }
+    public double GetTemperature (double altitude) { return 0.0; }
 }
 
 public class EventReport

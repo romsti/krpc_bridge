@@ -12,11 +12,11 @@ using KRPC.Bridge.Model;
 namespace KRPC.Bridge.Telemetry
 {
     /// <summary>
-    /// Dynamic-state transport.
+    /// PDG2 dynamic-state transport.
     ///
     /// The payload deliberately stays an IList&lt;double&gt;: that is a kRPC-native type,
     /// cheap to transport and immune to one malformed custom class signature disabling
-    /// the whole server.  See docs/API.md for the exact flat schema.
+    /// the whole server.  See docs/services/dynamics_v3.md for the exact flat schema.
     /// </summary>
     public static partial class TelemetryService
     {
@@ -190,7 +190,7 @@ namespace KRPC.Bridge.Telemetry
         internal const int HistoryCapacity = 1000; // ~20 s at 50 Hz; survives long GNC stalls during instrumentation
 
         // State offsets read back by DynamicsExtV1 (same tick, same array).
-        internal const int StateAngularVelocity = 19;   // BODY frame, see docs/API.md
+        internal const int StateAngularVelocity = 19;   // BODY frame, see docs/services/dynamics_v3.md
         internal const int StateAngularAcceleration = 22;
         internal const int StateCoM = 26;
         internal const int StateMoi = 29;               // tonne.m^2 (KSP native)
@@ -422,6 +422,99 @@ namespace KRPC.Bridge.Telemetry
                 capabilities |= CapGravity;
             }
 
+            CaptureAirData (state, vessel, surfaceVelocity, orbitalVelocity, ref capabilities);
+
+            double[] aeroForceBody, aeroTorqueBody, aeroLiftBody, aeroDragBody, aeroSideBody;
+            CaptureLiveAero (ch, vessel, state, ref capabilities, out aeroForceBody, out aeroTorqueBody,
+                out aeroLiftBody, out aeroDragBody, out aeroSideBody);
+
+            // --------------------------------------------------- actionuator state
+            // Core v2: the channel's row lists, cleared (no list allocated per step).
+            var engines = ch.engineRows;
+            var gimbals = ch.gimbalRows;
+            var transforms = ch.transformRows;
+            engines.Clear ();
+            gimbals.Clear ();
+            transforms.Clear ();
+            int engineCount = 0;
+            int gimbalCount = 0;
+            int transformCount = 0;
+            var reference = vessel.ReferenceTransform;
+            Vector3 realizedEngineForceBody = Vector3.zero;
+            Vector3 realizedEngineTorqueBody = Vector3.zero;
+            Vector3 realizedEngineForceWorld = Vector3.zero;
+            Vector3 realizedEngineTorqueWorld = Vector3.zero;
+            bool haveRealizedEngineWrench = reference != null;
+
+            for (int p = 0; p < vessel.parts.Count; p++) {
+                var part = vessel.parts [p];
+                if (part == null)
+                    continue;
+                int engineOrdinal = 0;
+                int gimbalOrdinal = 0;
+                for (int m = 0; m < part.Modules.Count; m++) {
+                    var engine = part.Modules [m] as ModuleEngines;
+                    if (engine != null) {
+                        EngineRows (part, engine, com, reference, engines, transforms, ref engineOrdinal,
+                            ref engineCount, ref transformCount, ref haveRealizedEngineWrench,
+                            ref realizedEngineForceBody, ref realizedEngineTorqueBody, ref realizedEngineForceWorld,
+                            ref realizedEngineTorqueWorld);
+                    }
+
+                    var gimbal = part.Modules [m] as ModuleGimbal;
+                    if (gimbal != null) {
+                        GimbalRow (part, gimbal, gimbals, ref gimbalOrdinal, ref gimbalCount);
+                    }
+                }
+            }
+            capabilities |= CapActuators;
+
+            CaptureExtension (state, reference, haveRealizedEngineWrench, realizedEngineForceBody,
+                realizedEngineForceWorld, realizedEngineTorqueBody, realizedEngineTorqueWorld, aeroForceBody,
+                aeroTorqueBody, aeroLiftBody, aeroDragBody, aeroSideBody, ref capabilities);
+
+            WriteV3Frame (ch, vessel, state, physicsTick, topologyGeneration, lastAcceptedSequence,
+                lastAppliedSequence, lastAppliedTick, lastResult, capabilities, engines, engineCount, gimbals,
+                gimbalCount, transforms, transformCount);
+
+            // Supplemental surface observability, captured in the SAME FixedUpdate
+            // but transported separately so DynamicsSnapshotV3/PDG2 schema stays stable.
+            if (captureAeroActuators) {
+                try {
+                    AeroActuatorV1.Capture (vessel, physicsTick);
+                } catch { }
+            }
+
+            // DynamicsExtV1: same FixedUpdate and tick, separate transport, born closed.
+            // It only READS the finished state array above, so the v3 frame is identical
+            // whether it runs or not.
+            if (DynamicsExt.Enabled) {
+                try {
+                    DynamicsExt.Capture (ch, vessel, physicsTick, topologyGeneration,
+                        state, captureAeroActuators);
+                } catch {
+                    // Pure observability: never perturb FixedUpdate or control.
+                    ch.ext.Reset ();
+                }
+            } else if (ch.ext.HasData) {
+                ch.ext.Reset ();
+            }
+
+            ch.havePrevious = true;
+            ch.previousTick = physicsTick;
+            if (surfaceVelocity != null)
+                Copy3 (surfaceVelocity, ch.previousSurfaceVelocity);
+            if (orbitalVelocity != null)
+                Copy3 (orbitalVelocity, ch.previousOrbitalVelocity);
+            if (angularVelocity != null)
+                Copy3 (angularVelocity, ch.previousAngularVelocity);
+        }
+
+        // CaptureInto: the atmosphere and navigation fields of the state (the 3.1 raw reflection fields).
+        static void CaptureAirData (
+            double[] state, Vessel vessel, double[] surfaceVelocity, double[] orbitalVelocity,
+            ref long capabilities)
+        {
             // ------------------------------------------ atmosphere / navigation
             bool atmosphere = false;
             atmosphere |= SetOptionalDouble (state, 35, vessel, Names.AtmDensity);
@@ -485,7 +578,15 @@ namespace KRPC.Bridge.Telemetry
                 capabilities |= CapAoA;
             if (SetOptionalDoubleAny (state, 66, vessel, Names.Sideslip))
                 capabilities |= CapSideslip;
+        }
 
+        // CaptureInto: the canonical kRPC live aero (SpaceCenter.Flight in the vessel body frame) and its
+        // scalars; returns the force, torque, lift, drag and side force (null when not read).
+        static void CaptureLiveAero (
+            DynamicsChannel ch, Vessel vessel, double[] state, ref long capabilities,
+            out double[] aeroForceBodyOut, out double[] aeroTorqueBodyOut, out double[] aeroLiftBodyOut,
+            out double[] aeroDragBodyOut, out double[] aeroSideBodyOut)
+        {
             // -------------------------------------- canonical kRPC 0.6 live aero
             // The 3.1 raw reflection fields above are kept byte-for-byte for wire
             // compatibility. 3.2 uses SpaceCenter.Flight: those values have explicit
@@ -555,158 +656,152 @@ namespace KRPC.Bridge.Telemetry
                 if (haveThermo)
                     capabilities |= CapKrpcAeroThermo;
             }
+            aeroForceBodyOut = aeroForceBody;
+            aeroTorqueBodyOut = aeroTorqueBody;
+            aeroLiftBodyOut = aeroLiftBody;
+            aeroDragBodyOut = aeroDragBody;
+            aeroSideBodyOut = aeroSideBody;
+        }
 
-            // --------------------------------------------------- actionuator state
-            // Core v2: the channel's row lists, cleared (no list allocated per step).
-            var engines = ch.engineRows;
-            var gimbals = ch.gimbalRows;
-            var transforms = ch.transformRows;
-            engines.Clear ();
-            gimbals.Clear ();
-            transforms.Clear ();
-            int engineCount = 0;
-            int gimbalCount = 0;
-            int transformCount = 0;
-            var reference = vessel.ReferenceTransform;
-            Vector3 realizedEngineForceBody = Vector3.zero;
-            Vector3 realizedEngineTorqueBody = Vector3.zero;
-            Vector3 realizedEngineForceWorld = Vector3.zero;
-            Vector3 realizedEngineTorqueWorld = Vector3.zero;
-            bool haveRealizedEngineWrench = reference != null;
+        // CaptureInto: one engine's row, its nozzles' rows and their share of the realized engine wrench.
+        static void EngineRows (
+            Part part, ModuleEngines engine, Vector3 com, Transform reference, List<double> engines,
+            List<double> transforms, ref int engineOrdinal, ref int engineCount, ref int transformCount,
+            ref bool haveRealizedEngineWrench, ref Vector3 realizedEngineForceBody,
+            ref Vector3 realizedEngineTorqueBody, ref Vector3 realizedEngineForceWorld,
+            ref Vector3 realizedEngineTorqueWorld)
+        {
+            int ownTransformCount = engine.thrustTransforms == null
+                ? 0 : engine.thrustTransforms.Count;
+            engines.Add (part.flightID);
+            engines.Add (engineOrdinal);
+            engines.Add (engine.EngineIgnited ? 1.0 : 0.0);
+            engines.Add (engine.requestedThrottle);
+            engines.Add (engine.currentThrottle);
+            engines.Add (engine.finalThrust);
+            engines.Add (engine.maxThrust);
+            engines.Add (engine.thrustPercentage);
+            engines.Add (engine.independentThrottle ? 1.0 : 0.0);
+            engines.Add (engine.independentThrottlePercentage);
+            engines.Add (engine.useEngineResponseTime ? 1.0 : 0.0);
+            engines.Add (engine.engineAccelerationSpeed);
+            engines.Add (engine.engineDecelerationSpeed);
+            engines.Add (engine.requestedMassFlow);
+            engines.Add (engine.propellantReqMet);
+            engines.Add (engine.realIsp);
+            engines.Add (ownTransformCount);
+            engines.Add (Actuation.ThrottleIsLeased (engine) ? 1.0 : 0.0);
+            engines.Add (ReadDoubleOrNaN (engine, Names.Flameout));
+            engines.Add (ReadDoubleOrNaN (engine, Names.MinThrust));
+            engineCount++;
 
-            for (int p = 0; p < vessel.parts.Count; p++) {
-                var part = vessel.parts [p];
-                if (part == null)
-                    continue;
-                int engineOrdinal = 0;
-                int gimbalOrdinal = 0;
-                for (int m = 0; m < part.Modules.Count; m++) {
-                    var engine = part.Modules [m] as ModuleEngines;
-                    if (engine != null) {
-                        int ownTransformCount = engine.thrustTransforms == null
-                            ? 0 : engine.thrustTransforms.Count;
-                        engines.Add (part.flightID);
-                        engines.Add (engineOrdinal);
-                        engines.Add (engine.EngineIgnited ? 1.0 : 0.0);
-                        engines.Add (engine.requestedThrottle);
-                        engines.Add (engine.currentThrottle);
-                        engines.Add (engine.finalThrust);
-                        engines.Add (engine.maxThrust);
-                        engines.Add (engine.thrustPercentage);
-                        engines.Add (engine.independentThrottle ? 1.0 : 0.0);
-                        engines.Add (engine.independentThrottlePercentage);
-                        engines.Add (engine.useEngineResponseTime ? 1.0 : 0.0);
-                        engines.Add (engine.engineAccelerationSpeed);
-                        engines.Add (engine.engineDecelerationSpeed);
-                        engines.Add (engine.requestedMassFlow);
-                        engines.Add (engine.propellantReqMet);
-                        engines.Add (engine.realIsp);
-                        engines.Add (ownTransformCount);
-                        engines.Add (Actuation.ThrottleIsLeased (engine) ? 1.0 : 0.0);
-                        engines.Add (ReadDoubleOrNaN (engine, Names.Flameout));
-                        engines.Add (ReadDoubleOrNaN (engine, Names.MinThrust));
-                        engineCount++;
-
-                        // ModuleEngines.finalThrust is the engine total (kN). Split it
-                        // across its thrust transforms according to the stock multiplier
-                        // weights, preserving a negative multiplier as a direction flip.
-                        double multiplierWeightSum = 0.0;
-                        for (int tw = 0; tw < ownTransformCount; tw++) {
-                            double mw = 1.0;
-                            if (engine.thrustTransformMultipliers != null &&
-                                    tw < engine.thrustTransformMultipliers.Count)
-                                mw = engine.thrustTransformMultipliers [tw];
-                            multiplierWeightSum += Math.Abs (mw);
-                        }
-                        if (Math.Abs (engine.finalThrust) > 1e-9 &&
-                                (ownTransformCount == 0 || multiplierWeightSum <= 1e-12))
-                            haveRealizedEngineWrench = false;
-
-                        for (int t = 0; t < ownTransformCount; t++) {
-                            var transform = engine.thrustTransforms [t];
-                            float multiplier = 1f;
-                            if (engine.thrustTransformMultipliers != null &&
-                                    t < engine.thrustTransformMultipliers.Count)
-                                multiplier = engine.thrustTransformMultipliers [t];
-
-                            if (transform != null && reference != null &&
-                                    multiplierWeightSum > 1e-12) {
-                                double signedWeight = multiplier / multiplierWeightSum;
-                                float nozzleForceN = (float)(
-                                    engine.finalThrust * 1000.0 * signedWeight);
-                                // KSP thrustTransforms point along the exhaust/nozzle direction.
-                                // The force applied to the vessel is the reaction force, i.e.
-                                // opposite transform.forward. Keep the raw transform geometry
-                                // unchanged elsewhere; only the realized wrench uses vessel force.
-                                Vector3 forceWorld = -nozzleForceN * transform.forward.normalized;
-                                Vector3 leverWorld = transform.position - com;
-                                Vector3 forceBody = reference.InverseTransformDirection (forceWorld);
-                                Vector3 leverBody = reference.InverseTransformDirection (leverWorld);
-                                realizedEngineForceWorld += forceWorld;
-                                realizedEngineTorqueWorld += AttitudeGeometry.Cross3 (leverWorld, forceWorld);
-                                realizedEngineForceBody += forceBody;
-                                realizedEngineTorqueBody += AttitudeGeometry.Cross3 (leverBody, forceBody);
-                            } else if (ownTransformCount > 0) {
-                                haveRealizedEngineWrench = false;
-                            }
-
-                            transforms.Add (part.flightID);
-                            transforms.Add (engineOrdinal);
-                            transforms.Add (t);
-                            transforms.Add (multiplier);
-                            if (transform == null || reference == null) {
-                                for (int n = 0; n < 6; n++)
-                                    transforms.Add (double.NaN);
-                            } else {
-                                Vector3 lever = reference.InverseTransformDirection (
-                                    transform.position - com);
-                                Vector3 direction = reference.InverseTransformDirection (
-                                    transform.forward.normalized);
-                                transforms.Add (lever.x);
-                                transforms.Add (lever.y);
-                                transforms.Add (lever.z);
-                                transforms.Add (direction.x);
-                                transforms.Add (direction.y);
-                                transforms.Add (direction.z);
-                            }
-                            transformCount++;
-                        }
-                        engineOrdinal++;
-                    }
-
-                    var gimbal = part.Modules [m] as ModuleGimbal;
-                    if (gimbal != null) {
-                        float targetX;
-                        float targetY;
-                        Actuation.GimbalLeaseTarget (
-                            gimbal, out targetX, out targetY);
-                        int ownTransformCount = gimbal.gimbalTransforms == null
-                            ? 0 : gimbal.gimbalTransforms.Count;
-                        gimbals.Add (part.flightID);
-                        gimbals.Add (gimbalOrdinal++);
-                        gimbals.Add (gimbal.gimbalLock ? 1.0 : 0.0);
-                        gimbals.Add (gimbal.gimbalActive ? 1.0 : 0.0);
-                        gimbals.Add (gimbal.gimbalLimiter);
-                        gimbals.Add (gimbal.gimbalRange);
-                        gimbals.Add (gimbal.gimbalRangeXN);
-                        gimbals.Add (gimbal.gimbalRangeXP);
-                        gimbals.Add (gimbal.gimbalRangeYN);
-                        gimbals.Add (gimbal.gimbalRangeYP);
-                        gimbals.Add (gimbal.useGimbalResponseSpeed ? 1.0 : 0.0);
-                        gimbals.Add (gimbal.gimbalResponseSpeed);
-                        gimbals.Add (gimbal.actuationLocal.x);
-                        gimbals.Add (gimbal.actuationLocal.y);
-                        gimbals.Add (gimbal.actuationLocal.z);
-                        gimbals.Add (ownTransformCount);
-                        gimbals.Add (Actuation.GimbalIsLeased (gimbal) ? 1.0 : 0.0);
-                        gimbals.Add (targetX);
-                        gimbals.Add (targetY);
-                        gimbalCount++;
-                    }
-                }
+            // ModuleEngines.finalThrust is the engine total (kN). Split it
+            // across its thrust transforms according to the stock multiplier
+            // weights, preserving a negative multiplier as a direction flip.
+            double multiplierWeightSum = 0.0;
+            for (int tw = 0; tw < ownTransformCount; tw++) {
+                double mw = 1.0;
+                if (engine.thrustTransformMultipliers != null &&
+                        tw < engine.thrustTransformMultipliers.Count)
+                    mw = engine.thrustTransformMultipliers [tw];
+                multiplierWeightSum += Math.Abs (mw);
             }
-            capabilities |= CapActuators;
+            if (Math.Abs (engine.finalThrust) > 1e-9 &&
+                    (ownTransformCount == 0 || multiplierWeightSum <= 1e-12))
+                haveRealizedEngineWrench = false;
 
+            for (int t = 0; t < ownTransformCount; t++) {
+                var transform = engine.thrustTransforms [t];
+                float multiplier = 1f;
+                if (engine.thrustTransformMultipliers != null &&
+                        t < engine.thrustTransformMultipliers.Count)
+                    multiplier = engine.thrustTransformMultipliers [t];
+
+                if (transform != null && reference != null &&
+                        multiplierWeightSum > 1e-12) {
+                    double signedWeight = multiplier / multiplierWeightSum;
+                    float nozzleForceN = (float)(
+                        engine.finalThrust * 1000.0 * signedWeight);
+                    // KSP thrustTransforms point along the exhaust/nozzle direction.
+                    // The force applied to the vessel is the reaction force, i.e.
+                    // opposite transform.forward. Keep the raw transform geometry
+                    // unchanged elsewhere; only the realized wrench uses vessel force.
+                    Vector3 forceWorld = -nozzleForceN * transform.forward.normalized;
+                    Vector3 leverWorld = transform.position - com;
+                    Vector3 forceBody = reference.InverseTransformDirection (forceWorld);
+                    Vector3 leverBody = reference.InverseTransformDirection (leverWorld);
+                    realizedEngineForceWorld += forceWorld;
+                    realizedEngineTorqueWorld += AttitudeGeometry.Cross3 (leverWorld, forceWorld);
+                    realizedEngineForceBody += forceBody;
+                    realizedEngineTorqueBody += AttitudeGeometry.Cross3 (leverBody, forceBody);
+                } else if (ownTransformCount > 0) {
+                    haveRealizedEngineWrench = false;
+                }
+
+                transforms.Add (part.flightID);
+                transforms.Add (engineOrdinal);
+                transforms.Add (t);
+                transforms.Add (multiplier);
+                if (transform == null || reference == null) {
+                    for (int n = 0; n < 6; n++)
+                        transforms.Add (double.NaN);
+                } else {
+                    Vector3 lever = reference.InverseTransformDirection (
+                        transform.position - com);
+                    Vector3 direction = reference.InverseTransformDirection (
+                        transform.forward.normalized);
+                    transforms.Add (lever.x);
+                    transforms.Add (lever.y);
+                    transforms.Add (lever.z);
+                    transforms.Add (direction.x);
+                    transforms.Add (direction.y);
+                    transforms.Add (direction.z);
+                }
+                transformCount++;
+            }
+            engineOrdinal++;
+        }
+
+        // CaptureInto: one gimbal module's row.
+        static void GimbalRow (Part part, ModuleGimbal gimbal, List<double> gimbals, ref int gimbalOrdinal,
+            ref int gimbalCount)
+        {
+            float targetX;
+            float targetY;
+            Actuation.GimbalLeaseTarget (
+                gimbal, out targetX, out targetY);
+            int ownTransformCount = gimbal.gimbalTransforms == null
+                ? 0 : gimbal.gimbalTransforms.Count;
+            gimbals.Add (part.flightID);
+            gimbals.Add (gimbalOrdinal++);
+            gimbals.Add (gimbal.gimbalLock ? 1.0 : 0.0);
+            gimbals.Add (gimbal.gimbalActive ? 1.0 : 0.0);
+            gimbals.Add (gimbal.gimbalLimiter);
+            gimbals.Add (gimbal.gimbalRange);
+            gimbals.Add (gimbal.gimbalRangeXN);
+            gimbals.Add (gimbal.gimbalRangeXP);
+            gimbals.Add (gimbal.gimbalRangeYN);
+            gimbals.Add (gimbal.gimbalRangeYP);
+            gimbals.Add (gimbal.useGimbalResponseSpeed ? 1.0 : 0.0);
+            gimbals.Add (gimbal.gimbalResponseSpeed);
+            gimbals.Add (gimbal.actuationLocal.x);
+            gimbals.Add (gimbal.actuationLocal.y);
+            gimbals.Add (gimbal.actuationLocal.z);
+            gimbals.Add (ownTransformCount);
+            gimbals.Add (Actuation.GimbalIsLeased (gimbal) ? 1.0 : 0.0);
+            gimbals.Add (targetX);
+            gimbals.Add (targetY);
+            gimbalCount++;
+        }
+
+        // CaptureInto: the schema 3.2 extension (realized engine wrench, live aero in both frames) and the
+        // external force residual.
+        static void CaptureExtension (
+            double[] state, Transform reference, bool haveRealizedEngineWrench, Vector3 realizedEngineForceBody,
+            Vector3 realizedEngineForceWorld, Vector3 realizedEngineTorqueBody, Vector3 realizedEngineTorqueWorld,
+            double[] aeroForceBody, double[] aeroTorqueBody, double[] aeroLiftBody, double[] aeroDragBody,
+            double[] aeroSideBody, ref long capabilities)
+        {
             // ---------------------------------------------------- schema 3.2 extension
             if (haveRealizedEngineWrench) {
                 Set3 (state, 67, realizedEngineForceBody);
@@ -765,7 +860,15 @@ namespace KRPC.Bridge.Telemetry
                     capabilities |= CapUnexplainedNonAeroForce;
                 }
             }
+        }
 
+        // CaptureInto: the frame, written into the ring's next buffer, and the channel's latest values.
+        static void WriteV3Frame (
+            DynamicsChannel ch, Vessel vessel, double[] state, long physicsTick, long topologyGeneration,
+            int lastAcceptedSequence, int lastAppliedSequence, long lastAppliedTick, int lastResult,
+            long capabilities, List<double> engines, int engineCount, List<double> gimbals, int gimbalCount,
+            List<double> transforms, int transformCount)
+        {
             // Core v2: the frame is written straight into the ring's next buffer, the same
             // values in the same order as the List + ToArray it replaces (no allocation once
             // the ring has wrapped). history.Count is the count BEFORE this frame, as before.
@@ -812,38 +915,6 @@ namespace KRPC.Bridge.Telemetry
             ch.latestAppliedTick = lastAppliedTick;
             ch.latestResult = lastResult;
             ch.history.Commit (length);
-
-            // Supplemental surface observability, captured in the SAME FixedUpdate
-            // but transported separately so the DynamicsSnapshotV3 schema stays stable.
-            if (captureAeroActuators) {
-                try {
-                    AeroActuatorV1.Capture (vessel, physicsTick);
-                } catch { }
-            }
-
-            // DynamicsExtV1: same FixedUpdate and tick, separate transport, born closed.
-            // It only READS the finished state array above, so the v3 frame is identical
-            // whether it runs or not.
-            if (DynamicsExt.Enabled) {
-                try {
-                    DynamicsExt.Capture (ch, vessel, physicsTick, topologyGeneration,
-                        state, captureAeroActuators);
-                } catch {
-                    // Pure observability: never perturb FixedUpdate or control.
-                    ch.ext.Reset ();
-                }
-            } else if (ch.ext.HasData) {
-                ch.ext.Reset ();
-            }
-
-            ch.havePrevious = true;
-            ch.previousTick = physicsTick;
-            if (surfaceVelocity != null)
-                Copy3 (surfaceVelocity, ch.previousSurfaceVelocity);
-            if (orbitalVelocity != null)
-                Copy3 (orbitalVelocity, ch.previousOrbitalVelocity);
-            if (angularVelocity != null)
-                Copy3 (angularVelocity, ch.previousAngularVelocity);
         }
 
         /// <summary>Body of DynamicsReflectionCheckV1. Scratch channels only; no ring is touched.</summary>

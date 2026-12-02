@@ -110,7 +110,7 @@ namespace KRPC.Bridge.Control
         /// <summary>
         /// Columns dM/d(delta_x) and dM/d(delta_y) of one gimbal module, N.m per degree,
         /// body frame, at the realized deflection. Same derivation as DynamicsExtV1: see
-        /// the header of DynamicsExt.GimbalColumns and docs/API.md.
+        /// the header of DynamicsExt.GimbalColumns and docs/services/dynamics_ext_v1.md.
         /// </summary>
         internal static void GimbalColumns (ModuleGimbal gimbal, List<ModuleEngines> partEngines,
             Vector3 com, Transform reference, float dx, float dy,
@@ -173,7 +173,7 @@ namespace KRPC.Bridge.Control
         }
 
         /// <summary>
-        /// Lateral force (chantier 19 suite). Body-frame rotation axes of one gimbal module at
+        /// Lateral force. Body-frame rotation axes of one gimbal module at
         /// the realized x deflection - the axes GimbalColumns differentiates about, averaged
         /// over its pivots and made unit - and its force columns dF/d(delta_x), dF/d(delta_y)
         /// (N per degree, body), same derivation as the torque columns (d force = axis x
@@ -230,7 +230,7 @@ namespace KRPC.Bridge.Control
         }
 
         /// <summary>
-        /// Lateral force (chantier 19 suite). Nozzle centroid of one engine relative to the
+        /// Lateral force. Nozzle centroid of one engine relative to the
         /// CoM (thrust-transform multipliers as weights) and its torque per newton of thrust,
         /// sum_t w_t (r_t x -forward_t), both in the body frame. False without a nozzle.
         /// </summary>

@@ -3,7 +3,7 @@ using System;
 namespace KRPC.Bridge.Model
 {
     // -----------------------------------------------------------------------------------
-    // K5 (option 512 of AttitudeOptionsV1, born closed): the MAIN THROTTLE decided at the
+    // Option 512 of AttitudeOptionsV1, born closed: the MAIN THROTTLE decided at the
     // physics step. Pure maths (System only): compiled as is by build/tests (MainThrottleTests.cs),
     // mirrored operation by operation by the autopilot (the client) and checked
     // against golden vectors (build/tests/golden/attitude_v1_golden_throttle.json).

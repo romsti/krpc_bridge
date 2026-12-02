@@ -3,7 +3,7 @@ using System;
 namespace KRPC.Bridge.Model
 {
     /// <summary>
-    /// K2 (option 128 of AttitudeOptionsV1, born closed): the thrust a gimbal command will act
+    /// Option 128 of AttitudeOptionsV1, born closed: the thrust a gimbal command will act
     /// with. Pure maths (System only): compiled as is by build/tests (GimbalTrimTests.cs).
     ///
     /// WHY. The gimbal columns are proportional to the engine's finalThrust. At a spool start the

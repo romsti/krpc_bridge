@@ -17,6 +17,14 @@ sys.path.insert(0, HERE)
 import build_stamp  # noqa: E402
 import manifest  # noqa: E402
 import package  # noqa: E402
+
+
+def lire_netkan(name):
+    """A .netkan of distribution/, in YAML since CKAN's maintainer converted both files when merging them (NetKAN
+    #11759, 01/12): keep them byte-identical to KSP-CKAN/NetKAN master, a later NetKAN pull request is then a plain diff."""
+    import yaml
+    with io.open(os.path.join(package.ROOT, "distribution", name), encoding="utf-8") as h:
+        return yaml.safe_load(h)
 from package import EXPECTED, TOWER_EXPECTED  # noqa: E402
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -133,6 +141,24 @@ class ManifestTests(unittest.TestCase):
         write(os.path.join(self.mod, "Plugins", "KRPC.Bridge.MechJeb.dll"), b"MZ " + SHA.encode())
         _, problems = manifest.build(self.mod, self.stamp, self.root)
         self.assertIn("Plugins/KRPC.Bridge.MechJeb.dll: not produced by this build", "\n".join(problems))
+
+    def test_the_bridge_ships_no_trajectories(self):
+        """3.0.0: kRPC 0.8 ships its own service Trajectories (KRPC.Trajectories.dll); a second class declaring
+        it is a scan error in 0.8, so the bridge's plugin is retired."""
+        self.assertFalse([e for e in EXPECTED if "Trajectories" in e], "Trajectories is retired from the bridge")
+        write(os.path.join(self.mod, "Plugins", "KRPC.Bridge.Trajectories.dll"), b"MZ " + SHA.encode())
+        _, problems = manifest.build(self.mod, self.stamp, self.root)
+        self.assertIn("Plugins/KRPC.Bridge.Trajectories.dll: not produced by this build", "\n".join(problems))
+
+    def test_the_krpc_of_the_build_is_written_when_given(self):
+        """3.0.0: the manifest says which kRPC the DLLs were compiled against."""
+        self.assertNotIn("krpc", manifest.build(self.mod, self.stamp, self.root)[0])
+        self.assertEqual("0.8", manifest.build(self.mod, self.stamp, self.root, krpc="0.8")[0]["krpc"])
+        path = os.path.join(self.root, "kRPC.version")
+        write(path, b'{ "VERSION": { "MAJOR": 0, "MINOR": 8, "PATCH": 0 },\n'
+                    b'  "KSP_VERSION": { "MAJOR": 1, "MINOR": 12, "PATCH": 5 } }')
+        self.assertEqual("0.8", manifest.krpc_version(path))
+        self.assertIsNone(manifest.krpc_version(os.path.join(self.root, "absent.version")))
 
     def test_render_is_deterministic(self):
         a = manifest.render(manifest.build(self.mod, self.stamp, self.root)[0])
@@ -257,17 +283,20 @@ class PackageToolTests(unittest.TestCase):
         self.assertNotEqual("0.0.0", package.tower_version())
 
     def test_the_real_source_files_agree_with_the_netkan(self):
-        with io.open(os.path.join(package.ROOT, "distribution", "TowerCatch.netkan"), encoding="utf-8") as h:
-            netkan = json.load(h)
+        netkan = lire_netkan("TowerCatch.netkan")
         self.assertEqual("TowerCatch", netkan["identifier"])
         depends = dict((d["name"], d) for d in netkan["depends"])
         for name in ("ModuleManager", "kRPC", "KRPC-Bridge", "ModularLaunchPads", "HullcamVDSContinued",
                      "MakingHistory-DLC", "BreakingGround-DLC"):
             self.assertIn(name, depends)
-        # CKAN numbers kRPC "v0.7.0" (with the v), and compares the text before the digits first.
-        self.assertEqual("v0.7.0", depends["kRPC"]["min_version"])
-        self.assertEqual("2.1.0", depends["KRPC-Bridge"]["min_version"])
-        self.assertEqual("TowerCatch", netkan["install"][0]["find"])
+        # CKAN numbers kRPC "v0.8.0" (with the v), and compares the text before the digits first. 3.0.0: the
+        # plugin is built against kRPC 0.8 and needs the bridge built against it.
+        self.assertEqual("v0.8.0", depends["kRPC"]["min_version"])
+        self.assertEqual("3.0.0", depends["KRPC-Bridge"]["min_version"])
+        # No install stanza (CKAN's maintainer dropped it): CKAN's default installs the folder named like the
+        # identifier, TowerCatch, into GameData. One given must say the same.
+        install = netkan.get("install", [{"find": "TowerCatch", "install_to": "GameData"}])
+        self.assertEqual("TowerCatch", install[0]["find"])
         with io.open(os.path.join(package.ROOT, "distribution", "TowerCatch", "TowerCatch.version"),
                      encoding="utf-8") as h:
             avc = json.load(h)
@@ -284,8 +313,7 @@ class NetkanTests(unittest.TestCase):
     KREF = "#/ckan/github/romsti/krpc_bridge/version_from_asset/"
 
     def load(self, name):
-        with io.open(os.path.join(package.ROOT, "distribution", name), encoding="utf-8") as h:
-            return json.load(h)
+        return lire_netkan(name)
 
     def avc_version(self, rel):
         with io.open(os.path.join(package.ROOT, "distribution", rel), encoding="utf-8") as h:
@@ -316,12 +344,28 @@ class NetkanTests(unittest.TestCase):
         self.assertNotIn("MechJeb", text)
         self.assertEqual("KRPC-Bridge", record["identifier"])
         depends = dict((d["name"], d) for d in record["depends"])
-        self.assertEqual("v0.7.0", depends["kRPC"]["min_version"])
+        self.assertEqual("v0.8.0", depends["kRPC"]["min_version"])
         suggests = [d["name"] for d in record["suggests"]]
         self.assertIn("TowerCatch", suggests)
         self.assertNotIn("MechJeb2", suggests)
-        # The old TowerCatch carried no plugin: next to this bridge the tower would have no service.
-        self.assertIn({"name": "TowerCatch", "max_version": "1.0.0"}, record["conflicts"])
+        # TowerCatch up to 1.1.0 is built against kRPC 0.7 (1.0.0 carried no plugin at all): next to this bridge,
+        # built against kRPC 0.8, the tower would have no service.
+        self.assertIn({"name": "TowerCatch", "max_version": "1.1.0"}, record["conflicts"])
+
+    def test_the_bridge_record_holds_nothing_of_trajectories(self):
+        """3.0.0: kRPC 0.8 ships its own Trajectories service, the bridge's plugin is retired. The override that
+        keeps the 2.1.0 record as it was (kRPC 0.7, Trajectories) is the only place left that names it."""
+        record = self.load("KRPC.Bridge.netkan")
+        current = dict((k, v) for k, v in record.items() if k != "x_netkan_override")
+        self.assertNotIn("Trajectories", json.dumps(current))
+
+    def test_the_kRPC_0_7_releases_stay_on_kRPC_0_7(self):
+        """3.0.0 needs kRPC 0.8: the NetKAN overrides keep KRPC-Bridge 2.1.0 and TowerCatch 1.1.0, built against
+        kRPC 0.7, at most on 0.7.x when the bot inflates them again."""
+        for name, version in (("KRPC.Bridge.netkan", "2.1.0"), ("TowerCatch.netkan", "1.1.0")):
+            overrides = dict((o["version"], o["override"]) for o in self.load(name)["x_netkan_override"])
+            krpc = [d for d in overrides[version]["depends"] if d["name"] == "kRPC"][0]
+            self.assertEqual(("v0.7.0", "v0.7.99"), (krpc["min_version"], krpc["max_version"]), name)
 
     def test_the_tower_record_needs_the_bridge_that_does_not_carry_the_plugin(self):
         record = self.load("TowerCatch.netkan")

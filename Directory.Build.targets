@@ -5,10 +5,24 @@
     project set, but too late to change where the output goes; see the note below.
   -->
 
-  <!-- kRPC 0.7 shapes (see KRPCVersionText in Directory.Build.props). The stubs of the verify
-       harness keep the 0.6 shapes, so a stubs build never defines it. -->
-  <PropertyGroup Condition="'$(BridgeUseStubs)'!='true' and $(KRPCVersionText.Contains('&quot;MINOR&quot;: 7, &quot;PATCH&quot;'))">
+  <!-- The kRPC we compile against, MAJOR.MINOR of the "VERSION" record of the installed kRPC.version (see
+       KRPCVersionText in Directory.Build.props), "0.0" when it cannot be read. KRPC_07: the shapes of 0.7 and
+       later (SpaceCenter.Wrench a struct), which 0.8 keeps; KRPC_08: 0.8 and later. The stubs of the verify
+       harness keep the 0.6 shapes, so a stubs build defines neither. -->
+  <PropertyGroup Condition="'$(BridgeUseStubs)'!='true'">
+    <_KRPCVersionRecord>$([System.Text.RegularExpressions.Regex]::Match($(KRPCVersionText), '"VERSION"\s*:\s*\{[^}]*\}').Value)</_KRPCVersionRecord>
+    <_KRPCMajor>$([System.Text.RegularExpressions.Regex]::Match($(_KRPCVersionRecord), '"MAJOR"\s*:\s*\d+').Value)</_KRPCMajor>
+    <_KRPCMajor>$([System.Text.RegularExpressions.Regex]::Replace($(_KRPCMajor), '\D', ''))</_KRPCMajor>
+    <_KRPCMinor>$([System.Text.RegularExpressions.Regex]::Match($(_KRPCVersionRecord), '"MINOR"\s*:\s*\d+').Value)</_KRPCMinor>
+    <_KRPCMinor>$([System.Text.RegularExpressions.Regex]::Replace($(_KRPCMinor), '\D', ''))</_KRPCMinor>
+    <KRPCVersion Condition="'$(_KRPCMajor)'!='' and '$(_KRPCMinor)'!=''">$(_KRPCMajor).$(_KRPCMinor)</KRPCVersion>
+    <KRPCVersion Condition="'$(KRPCVersion)'==''">0.0</KRPCVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(BridgeUseStubs)'!='true' and $([MSBuild]::VersionGreaterThanOrEquals($(KRPCVersion), '0.7'))">
     <DefineConstants>$(DefineConstants);KRPC_07</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(BridgeUseStubs)'!='true' and $([MSBuild]::VersionGreaterThanOrEquals($(KRPCVersion), '0.8'))">
+    <DefineConstants>$(DefineConstants);KRPC_08</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(BridgeUseStubs)'!='true'">

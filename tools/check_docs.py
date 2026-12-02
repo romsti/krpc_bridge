@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Check the C# sources against docs/API.md, and check the XML docs against the rules
-the kRPC Python client actually applies.
+"""Check the C# sources against the service pages (docs/services/, indexed by docs/API.md),
+and check the XML docs against the rules the kRPC Python client actually applies.
 
-Three things are verified, and each one has cost somebody a debugging session somewhere:
+Four things are verified, and each one has cost somebody a debugging session somewhere:
 
-1.  Every kRPC member declared in C# appears in docs/API.md, and every member the docs
-    claim exists really does. Documentation that quietly drifts from the code is worse
-    than none, because a reader has no way to tell which half is wrong.
+1.  Every kRPC member declared in C# is catalogued in a member table ("| Member |") of a
+    service page of its kRPC service, and every member a table catalogues really exists.
+    Documentation that quietly drifts from the code is worse than none, because a reader
+    has no way to tell which half is wrong. Since the reference is one page per service
+    under docs/services/: each page names its kRPC service on a "**kRPC service:**" line,
+    carries the card ("## At a glance": what it does, procedures, writes in game, layouts,
+    born-closed flags, refusals, Python, tests), is linked from docs/API.md (the index) and
+    from the mkdocs nav, and every relative link of the reference resolves, anchors included.
 
 2.  No illegal type appears in a service signature. kRPC scans every loaded assembly at
     server start and ONE bad signature disables the entire server - every service, not
@@ -181,37 +186,66 @@ def check_xml_docs():
     return problems
 
 
+SERVICES_DIR = os.path.join(ROOT, "docs", "services")
+API_INDEX = os.path.join(ROOT, "docs", "API.md")
+MKDOCS = os.path.join(ROOT, "mkdocs.yml")
+
+#: Pages of docs/services/ that are not a service: they carry no card and catalogue no member.
+GUIDES = ("conventions.md",)
+
+#: The card every service page carries, under "## At a glance": its first-column labels.
+CARD = ("What it does", "Procedures", "Writes in game", "Layouts", "Born closed", "Refusals",
+        "Python", "Tests")
+
+
+def service_pages():
+    return sorted(glob.glob(os.path.join(SERVICES_DIR, "*.md")))
+
+
 def parse_api_doc():
-    """Member names mentioned in docs/API.md, per service heading."""
-    path = os.path.join(ROOT, "docs", "API.md")
-    text = io.open(path, encoding="utf-8").read()
+    """Member names mentioned and catalogued in the service pages, per kRPC service.
 
-    # Service sections start at "## `conn.<name>`".
-    sections, current = {}, None
-    for line in text.splitlines():
-        heading = re.match(r"^## `conn\.(\w+)`", line)
-        if heading:
-            current = heading.group(1)
-            sections[current] = []
+    A page says which kRPC service(s) it documents on its "**kRPC service:**" line; every
+    backticked `member` of the page counts as mentioned, and the members named in the first
+    cell of a row of a table whose header starts with "| Member |" count as catalogued.
+    Several pages may document one kRPC service (conn.control: AttitudeV1, Translation,
+    PlacementV1...). Returns (mentioned, listed, problems)."""
+    mentioned, listed, problems = {}, {}, []
+    for path in service_pages():
+        if os.path.basename(path) in GUIDES:
             continue
-        if current:
-            sections[current].append(line)
+        rel = os.path.relpath(path, ROOT).replace("\\", "/")
+        text = io.open(path, encoding="utf-8").read()
+        line = re.search(r"^\*\*kRPC service:\*\*(.*)$", text, re.MULTILINE)
+        services = re.findall(r"`conn\.(\w+)`", line.group(1)) if line else []
+        if not services:
+            problems.append("%s: no '**kRPC service:** `conn.<name>`' line" % rel)
+            continue
+        card = text.split("\n## At a glance", 1)
+        if len(card) < 2:
+            problems.append("%s: no '## At a glance' card" % rel)
+        else:
+            body = card[1].split("\n## ", 1)[0]
+            for label in CARD:
+                if not re.search(r"^\|\s*\*\*%s\*\*\s*\|" % re.escape(label), body, re.MULTILINE):
+                    problems.append("%s: the card has no '%s' row" % (rel, label))
 
-    mentioned, listed = {}, {}
-    for service, body in sections.items():
         seen, rows = set(), set()
         in_member_table = False
-        for line in body:
-            # Anywhere in the section: `member`, `member(args)`.
+        fence = False
+        for line in text.splitlines():
+            if line.startswith("```"):
+                fence = not fence
+            # Anywhere in the page: `member`, `member(args)`.
             for token in re.findall(r"`([a-z_][a-z0-9_]*)\s*(?:\([^`]*\))?`", line):
                 seen.add(token)
 
             # The reverse direction is checked only against tables that CATALOGUE
             # members, identified by a "Member" header. Prose is full of backticked
-            # words that are not member names, and API.md also contains data tables -
+            # words that are not member names, and the pages also contain data tables -
             # the recovery-ledger categories, for instance - whose first column is
             # deliberately not a member name.
-            if not line.strip().startswith("|"):
+            if fence or not line.strip().startswith("|"):
                 in_member_table = False
                 continue
             if re.match(r"\|\s*Member\s*\|", line):
@@ -219,13 +253,76 @@ def parse_api_doc():
                 continue
             if not in_member_table:
                 continue
-            cell = re.match(r"\|\s*`([a-z_][a-z0-9_]*)\s*(?:\([^`]*\))?`", line)
-            if cell:
-                rows.add(cell.group(1))
+            first = line.split("|")[1] if line.count("|") >= 2 else ""
+            for cell in re.findall(r"`([a-z_][a-z0-9_]*)\s*(?:\([^`]*\))?`", first):
+                rows.add(cell)
+        for service in services:
+            mentioned.setdefault(service, set()).update(seen)
+            listed.setdefault(service, set()).update(rows)
+    return mentioned, listed, problems
 
-        mentioned[service] = seen
-        listed[service] = rows
-    return mentioned, listed
+
+def slugify(text):
+    """The anchor Python-Markdown's toc extension gives a heading (the mkdocs default)."""
+    import unicodedata
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text).replace("`", "").replace("*", "")
+    value = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    value = re.sub(r"[^\w\s-]", "", value).strip().lower()
+    return re.sub(r"[-\s]+", "-", value)
+
+
+def anchors_of(path):
+    found, counts, fence = set(), {}, False
+    for line in io.open(path, encoding="utf-8").read().splitlines():
+        if line.startswith("```"):
+            fence = not fence
+            continue
+        m = None if fence else re.match(r"^#{1,6} (.*)$", line)
+        if m:
+            slug = slugify(m.group(1))
+            n = counts.get(slug, 0)
+            counts[slug] = n + 1
+            found.add(slug if n == 0 else "%s_%d" % (slug, n))
+    return found
+
+
+def check_reference_links():
+    """The index links every service page, the mkdocs nav lists every one, and every relative
+    link of the reference (the index and the pages) resolves, anchor included. mkdocs --strict
+    fails on a missing file but only logs a missing anchor."""
+    problems = []
+    pages = service_pages()
+    index = io.open(API_INDEX, encoding="utf-8").read()
+    nav = io.open(MKDOCS, encoding="utf-8").read()
+    for path in pages:
+        name = "services/" + os.path.basename(path)
+        if "](%s" % name not in index:
+            problems.append("docs/API.md: does not link %s" % name)
+        if name not in nav:
+            problems.append("mkdocs.yml: the nav does not list %s" % name)
+    anchors = {}
+    for path in [API_INDEX] + pages:
+        rel = os.path.relpath(path, ROOT).replace("\\", "/")
+        fence = False
+        for number, line in enumerate(io.open(path, encoding="utf-8").read().splitlines(), 1):
+            if line.startswith("```"):
+                fence = not fence
+            if fence:
+                continue
+            for target in re.findall(r"\]\(([^)\s]+)\)", line):
+                if re.match(r"^(https?:|mailto:)", target):
+                    continue
+                file_part, _, anchor = target.partition("#")
+                dest = os.path.normpath(os.path.join(os.path.dirname(path), file_part)) if file_part else path
+                if not os.path.exists(dest):
+                    problems.append("%s:%d: link to %s, no such file" % (rel, number, target))
+                    continue
+                if anchor and dest.endswith(".md"):
+                    if dest not in anchors:
+                        anchors[dest] = anchors_of(dest)
+                    if anchor not in anchors[dest]:
+                        problems.append("%s:%d: link to %s, no such anchor" % (rel, number, target))
+    return problems
 
 
 def check_versions():
@@ -306,14 +403,48 @@ def check_versions():
     return problems
 
 
+def check_provenance_refs():
+    """Every `src/...:N` or `File.cs:N` in docs/ and README.md must name an existing
+    file with at least N lines. A bare file name matching several files is ambiguous:
+    it is skipped and counted, not guessed."""
+    by_name = {}
+    for path in glob.glob(os.path.join(ROOT, "src", "**", "*.cs"), recursive=True) + glob.glob(os.path.join(ROOT, "build", "replay", "*.cs")):
+        by_name.setdefault(os.path.basename(path), []).append(path)
+    pages = glob.glob(os.path.join(ROOT, "docs", "**", "*.md"), recursive=True)
+    pages.append(os.path.join(ROOT, "README.md"))
+    problems, checked, ambiguous = [], 0, 0
+    for page in pages:
+        if not os.path.exists(page):
+            continue
+        text = io.open(page, encoding="utf-8").read()
+        for match in re.finditer(r"((?:src/[\w/.-]+/)?[\w.-]+\.cs):(\d+)", text):
+            ref, line = match.group(1), int(match.group(2))
+            if ref.startswith("src/"):
+                candidates = [os.path.join(ROOT, ref)] if os.path.exists(os.path.join(ROOT, ref)) else []
+            else:
+                candidates = by_name.get(ref, [])
+                if len(candidates) > 1:
+                    ambiguous += 1
+                    continue
+            where = os.path.relpath(page, ROOT).replace(os.sep, "/")
+            if not candidates:
+                problems.append("%s: %s:%d - no such file" % (where, ref, line))
+                continue
+            checked += 1
+            count = len(io.open(candidates[0], encoding="utf-8", errors="replace").read().splitlines())
+            if line > count:
+                problems.append("%s: %s:%d - file has only %d lines" % (where, ref, line, count))
+    print("provenance references checked: %d (ambiguous bare names skipped: %d)" % (checked, ambiguous))
+    return problems
+
+
 def main():
     services = parse_sources()
     if not services:
         print("no kRPC services found in src/ - has the layout changed?")
         return 1
 
-    mentioned, listed = parse_api_doc()
-    problems = []
+    mentioned, listed, problems = parse_api_doc()
 
     total = 0
     for service, members in sorted(services.items()):
@@ -325,22 +456,26 @@ def main():
             continue
 
         if py_service not in mentioned:
-            problems.append("docs/API.md has no '## `conn.%s`' section" % py_service)
+            problems.append("docs/services/: no page names `conn.%s` on its '**kRPC service:**' line"
+                            % py_service)
             continue
 
-        for name in sorted(set(members) - mentioned[py_service]):
-            problems.append("docs/API.md: conn.%s.%s is not documented" % (py_service, name))
+        for name in sorted(set(members) - listed[py_service]):
+            where = "mentioned but in no member table" if name in mentioned[py_service] else "not documented"
+            problems.append("docs/services/: conn.%s.%s is %s" % (py_service, name, where))
 
         # The reverse - something the docs promise that no longer exists - is checked
         # only against table rows, where members are catalogued. Prose is full of
         # backticked words that are not member names.
         for name in sorted(listed[py_service] - set(members)):
-            problems.append("docs/API.md: conn.%s.%s is listed in a table but not declared "
+            problems.append("docs/services/: conn.%s.%s is listed in a table but not declared "
                             "in C#" % (py_service, name))
 
+    problems += check_reference_links()
     problems += check_types(services)
     problems += check_xml_docs()
     problems += check_versions()
+    problems += check_provenance_refs()
 
     print("services: %s" % ", ".join("conn." + snake(s) for s in sorted(services)))
     print("kRPC members declared: %d" % total)

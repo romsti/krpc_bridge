@@ -31,7 +31,7 @@ namespace KRPC.Bridge.Tower
 
         static string FakeShips ()
         {
-            return Path.GetFullPath (Path.Combine (Path.Combine (Path.Combine (Path.GetTempPath (), "ksp_fake_root"), "saves"), "roston"));
+            return Path.GetFullPath (Path.Combine (Path.Combine (Path.Combine (Path.GetTempPath (), "ksp_fake_root"), "saves"), "default"));
         }
 
         static string P (params string[] parts)

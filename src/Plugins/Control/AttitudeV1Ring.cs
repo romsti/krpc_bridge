@@ -15,8 +15,8 @@ namespace KRPC.Bridge.Control
     /// once; then the step's consumers read it instead of their own value, each only when its channel is served:
     /// the reference section takes the ring's DIRECTION (in the ring's frame) instead of the standing reference's,
     /// and serves no omega_ff; the lateral force takes the ring's LATERAL acceleration instead of the
-    /// request's (TranslationGap); the main throttle's live ramp order (K5, kind 1) takes the ring's THROTTLE
-    /// instead of u0 + slope (t - t0) (motif 18), under every guard of K5. Each consumer acts only where it acts
+    /// request's (TranslationGap); the main throttle's live ramp order (option 512, kind 1) takes the ring's THROTTLE
+    /// instead of u0 + slope (t - t0) (motif 18), under every guard of option 512. Each consumer acts only where it acts
     /// without the ring: the standing reference still valid, the request live, the order live. Outside the ring's
     /// span, nothing is served (the fallback is the loop without a ring). Capability bit 22 on the steps that
     /// served a channel.
@@ -59,7 +59,7 @@ namespace KRPC.Bridge.Control
             var entry = RequireToken (token);
             if ((entry.Options & AttitudeWrite.OptionReferenceRing) == 0)
                 throw new InvalidOperationException (BridgeErrors.Tag (BridgeErrors.UnsupportedMode,
-                    "anneau de references : option 2048 d'attitude_options_v1 requise (D252 K7)"));
+                    "anneau de references : option 2048 d'attitude_options_v1 requise"));
             var r = entry.Ring;
             if (sequence <= r.Sequence)
                 return RingReply (entry, 0.0);

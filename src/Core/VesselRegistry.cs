@@ -48,7 +48,7 @@ namespace KRPC.Bridge.Core
 
         /// <summary>
         /// A persistentId given as a decimal string, the way every bridge RPC names a vessel
-        /// (refactor R3: one parser for Control, Telemetry and Trajectories). The refusal is
+        /// (refactor R3: one parser for Control, Telemetry and, until 3.0.0, Trajectories). The refusal is
         /// the wire text the Actuators RPCs always gave.
         /// </summary>
         public static uint ParsePersistentId (string persistentId)

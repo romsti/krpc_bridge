@@ -103,13 +103,13 @@ namespace KRPC.Bridge.Control
             var entry = RequireToken (token);
             if ((entry.Options & AttitudeWrite.OptionMainThrottle) == 0)
                 throw new InvalidOperationException (BridgeErrors.Tag (BridgeErrors.UnsupportedMode,
-                    "manette principale au pas physique : option 512 d'attitude_options_v1 requise (D252 K5)"));
+                    "manette principale au pas physique : option 512 d'attitude_options_v1 requise"));
             var th = entry.Th;
             int count = parameters == null ? 0 : parameters.Count;
             if (kind < 0 || kind >= MainThrottle.KindCount || count > MainThrottle.MaxParameters)
                 throw new ArgumentOutOfRangeException (nameof (kind), BridgeErrors.Tag (BridgeErrors.UnsupportedMode,
                     "0 arret, 1 rampe (u0, pente), 2 impulsion (u, pas), 3 coupure quand s = 0, 4 allumage quand " +
-                    "h <= h_ign(v), 5 calage du flip ; chaque ordre finit par seuil et pas de chaine de la garde (D198)"));
+                    "h <= h_ign(v), 5 calage du flip ; chaque ordre finit par seuil et pas de chaine de la garde"));
             for (int k = 0; k < count; k++)
                 th.Parameters [k] = parameters [k];
             if (!MainThrottle.ValidParameters (kind, th.Parameters, count))
@@ -452,7 +452,7 @@ namespace KRPC.Bridge.Control
                 r.Callback = new FlightInputCallback (s => OnThrottleReturn (r, s));
                 vessel.OnFlyByWire = (FlightInputCallback)Delegate.Combine (vessel.OnFlyByWire, r.Callback);
                 throttleReturns.Add (r);
-                BridgeLog.Info ("AttitudeV1: bail expire, manette principale rendue a zero (D91, D252 K5), vaisseau " +
+                BridgeLog.Info ("AttitudeV1: bail expire, manette principale rendue a zero, vaisseau " +
                     e.PersistentId);
             } catch (Exception exc) {
                 BridgeLog.Error ("AttitudeV1: rendu de la manette a l'expiration: " + exc.Message);

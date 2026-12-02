@@ -1,17 +1,17 @@
 # KRPC.Bridge
 
-**kRPC services for FMRS, OCISLY and Trajectories.** Three Kerbal Space Program
-mods that have no scriptable interface at all, made drivable from Python. Version 2 also adds
-services of its own (flight control and telemetry, stock utilities, booster catch towers) and
-**needs kRPC 0.7.0**: it does not load on kRPC 0.6.x.
+**kRPC services for FMRS and OCISLY.** Two Kerbal Space Program mods that have no
+scriptable interface at all, made drivable from Python. Version 3 also adds services of its own
+(flight control and telemetry at the physics rate, stock utilities, booster catch towers) and
+**needs kRPC 0.8.0**: it does not load on kRPC 0.7.x (stay on version 2.1.0 there).
 
 [![Documentation](https://img.shields.io/badge/docs-romsti.github.io-deeppink)](https://romsti.github.io/krpc_bridge/)
 [![KSP 1.12.x](https://img.shields.io/badge/KSP-1.12.x-blue)](https://www.kerbalspaceprogram.com/)
-[![kRPC 0.7](https://img.shields.io/badge/kRPC-0.7.0-blue)](https://github.com/krpc/krpc)
+[![kRPC 0.8](https://img.shields.io/badge/kRPC-0.8.0-blue)](https://github.com/krpc/krpc)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-📖 **[Full documentation](https://romsti.github.io/krpc_bridge/)** — every procedure (over 300
-members in twelve services), a scripting guide, and search.
+📖 **[Full documentation](https://romsti.github.io/krpc_bridge/)** — every procedure,
+a scripting guide, and search.
 
 ```python
 import krpc
@@ -44,7 +44,7 @@ objects, plus the `KSPField`, `KSPEvent` and `KSPAction` members of any `PartMod
 that is the whole of it. A mod whose functionality lives in a static class, a singleton or
 a `ScenarioModule` is simply invisible.
 
-All three mods here are exactly that shape:
+Both mods here are exactly that shape:
 
 - **FMRS** exposes no `KSPEvent`, no action group and no key binding. Its jump API is a
   public method on a `MonoBehaviour` that stock kRPC has no way to reach. And the jump is
@@ -53,18 +53,14 @@ All three mods here are exactly that shape:
 - **OCISLY** subscribes to no scene `GameEvent` and uses no `DontDestroyOnLoad`, so that
   reload silently drops every camera it was streaming — and nothing in the game brings
   them back.
-- **Trajectories** has a real public API — a static class, `Trajectories.API` — which is
-  exactly the shape kRPC cannot see. It holds the only atmospheric impact prediction in
-  the game that integrates the stock drag cubes at the vessel's actual attitude, and
-  stock kRPC has no impact prediction of any kind.
-
-This mod reaches all three by reflection, resolved once at load, and reports member by
+This mod reaches both by reflection, resolved once at load, and reports member by
 member when something has moved.
 
 ## What you get
 
-Over three hundred remote procedures and properties across twelve services. The full reference is in
-[`docs/API.md`](docs/API.md); the highlights:
+202 remote procedures and properties across eight services (and 32 more in the two services of the optional
+TowerCatch package). The full reference is in
+[`docs/API.md`](docs/API.md), an index of one page per service under `docs/services/`; the highlights:
 
 **`conn.fmrs`** — arm and disarm; list dropped stages with their separation timestamps,
 their batch grouping and their KSP `persistentId`; jump to a stage and back; replay a
@@ -76,12 +72,9 @@ delete a tracked stage.
 default, even when the jump was made by hand with no script running. Give duplicate
 Hullcams names that are unique *and* stable across a reload, so two feeds can never swap.
 
-**`conn.trajectories`** — Trajectories' atmospheric impact point as latitude, longitude and
-terrain altitude, the seconds until it, the impact velocity; set and clear the mod's
-landing target and read the two navball directions it derives from it; read and write the
-four-node descent profile, or reset it to retrograde in one call, so the prediction
-integrates the attitude you *will* fly rather than the one you have. A witness, not an
-autopilot: the prediction ignores thrust.
+**Trajectories** is no longer here (3.0.0): kRPC 0.8 ships its own `Trajectories` service
+(`KRPC.Trajectories.dll`, the same name, so the two could not both load). Use
+`conn.trajectories` from kRPC itself.
 
 **`conn.bridge`** — what loaded and why not; an ordered, id-numbered event log so a script
 can observe an *instant* rather than sampling a value; a reflection probe for exploring any
@@ -108,9 +101,9 @@ bridge holds nothing of the tower.
 
 ## Install
 
-Requires **KSP 1.12.x** and **[kRPC](https://github.com/krpc/krpc) 0.7.0**. FMRS, OCISLY
-and Trajectories are each optional — install the ones you use, and the
-corresponding service reports `available = False` for the others.
+Requires **KSP 1.12.x** and **[kRPC](https://github.com/krpc/krpc) 0.8.0** (KRPC.Bridge 2.x is
+the version for kRPC 0.7.0). FMRS and OCISLY are each optional — install the ones you use,
+and the corresponding service reports `available = False` for the other.
 
 1. Download `KRPC.Bridge-x.y.z.zip` from the
    [latest release](https://github.com/romsti/krpc_bridge/releases/latest) and unzip it so that
@@ -128,8 +121,7 @@ corresponding service reports `available = False` for the others.
        ├── KRPC.Bridge.Telemetry.dll + .xml (conn.telemetry: what observes)
        ├── KRPC.Bridge.Ident.dll   + .xml   (conn.ident)
        ├── KRPC.Bridge.Stock.dll   + .xml   (conn.stock)
-       ├── KRPC.Bridge.Ocisly.dll  + .xml
-       └── KRPC.Bridge.Trajectories.dll + .xml
+       └── KRPC.Bridge.Ocisly.dll  + .xml
    ```
 
    Keep each `.xml` next to its `.dll`: kRPC reads it to build the Python docstrings, so
@@ -141,7 +133,7 @@ corresponding service reports `available = False` for the others.
    connection kRPC already gives you.
 
    ```
-   pip install "krpc>=0.7,<0.8"
+   pip install "krpc>=0.8,<0.9"
    ```
 
 3. Start KSP, start the kRPC server, then, from any REPL:
@@ -170,6 +162,7 @@ GameData/TowerCatch/
 ├── manifest.json, LICENSE, NOTICE, TowerCatch.version
 ├── Patches/TowerCatch.cfg          ModuleManager patch (text only: copies of parts you have installed)
 ├── Crafts/Tour Catch v5.craft      the tower `tower_spawn_v1` puts on the ground
+├── Crafts/Tour Catch G.craft       the tower of the 7.5 m core, with its own stronger arm parts (1.2.0)
 └── Plugins/KRPC.Bridge.Tower.dll   + .xml   (conn.tower, conn.tower_site)
 ```
 
@@ -264,7 +257,7 @@ KSP has started. Catching it before the DLL reaches `GameData` is the only optio
 
 | | |
 |---|---|
-| [`docs/API.md`](docs/API.md) | Every RPC, by service, with the reasoning behind the ones that are not obvious. |
+| [`docs/API.md`](docs/API.md) | The index of the service pages (`docs/services/`): every RPC, with the reasoning behind the ones that are not obvious. |
 | [`docs/SCRIPTING.md`](docs/SCRIPTING.md) | Driving it from Python: a complete booster recovery, replaying a landing, and what goes wrong. |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Core and plugins, load order, threading, and why plugin isolation is a build-time property. Read before adding a plugin. |
 
@@ -305,19 +298,10 @@ ordinal in `Aerocam DN 2` is only appended while several cameras share a name on
 vessel, so splitting the stack turns it back into `Aerocam DN`. `conn.ocisly.remembered`
 gives you the tokens.
 
-**Trajectories predicts the coast, not the flight.** Its impact point ignores thrust
-entirely, so under power it answers "where do I land if I cut the engines now". It
-integrates the vessel's *current* attitude unless a descent profile is set — a booster
-still pointed for its boostback is predicted as if it would fall that way down. Call
-`conn.trajectories.reset_descent_profile(180)` (or set `retrograde_entry = True`) once at
-boot to have it integrate a tail-first descent instead. And it recomputes at its own
-cadence, not on each read: expect a prediction one or two seconds old during a fast
-sweep, and compare `get_time_till_impact()` between reads before trusting a jump.
-
 ## Compatibility
 
-Verified against **FMRS Continued 1.2.9.6**, **Trajectories 2.4.5.4**, **kRPC 0.7.0**,
-**KSP 1.12.5**.
+Built and signature-scanned against **kRPC 0.8.0** on **KSP 1.12.5**; the services were verified
+in game against **FMRS Continued 1.2.9.6** with kRPC 0.7.0 (KRPC.Bridge 2.x).
 
 Nothing is bound by hard reference, and every lookup is reported individually, so a mod
 update that renames one member costs you that member rather than the service. When
@@ -331,15 +315,15 @@ MIT. See [`LICENSE`](LICENSE), and [`NOTICE`](NOTICE) for attribution.
 Source: https://github.com/romsti/krpc_bridge
 
 This mod ships only its own assemblies. It links against kRPC (LGPL v3, Copyright
-2015-2023 kRPC Org) using the copy already in your `GameData`, and reaches FMRS Continued
-(MIT), OCISLY and HullcamVDS Continued (GPL-3.0) and Trajectories
-(GPL-3.0) purely by reflection — no compile-time reference, no copied code, nothing
+2015-2026 kRPC Org) using the copy already in your `GameData`, and reaches FMRS Continued
+(MIT), OCISLY and HullcamVDS Continued (GPL-3.0) purely by reflection — no compile-time reference, no copied code, nothing
 redistributed. Thanks to their authors and maintainers.
 
 
 ### Dynamics snapshot V3
 
-The Telemetry service provides an append-only dynamics snapshot (V3) with the same-tick
-realized engine wrench, kRPC's live aerodynamic wrench and telemetry, and translational
-external-force residuals. Historical schema-1 frames remain supported by the Python decoder
-`python/dynamics_v3.py`. See `docs/API.md`.
+The Telemetry service (the Actuators service before refactor R3) provides an append-only
+Dynamics V3.2 snapshot with same-tick
+realized engine wrench, official kRPC live aerodynamic wrench/telemetry, and translational
+external-force residuals. Historical schema-1 frames remain supported by the bundled
+Python decoder. See [`docs/services/dynamics_v3.md`](docs/services/dynamics_v3.md).

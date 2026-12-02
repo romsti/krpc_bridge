@@ -10,7 +10,7 @@
 //     its two samples and moving forward along it; the first segment at a shared node;
 //   * a ring of a turning nose (40 deg/s sampled at 10 Hz, served at 50 Hz): the served nose stays within
 //     the chord's sag of the true one (1 - cos(2 deg) of the arc's half angle);
-//   * K5 under the ring: a ramp order with a ring throttle decides the ring's value (motif 18), clamped, under its
+//   * option 512 under the ring: a ramp order with a ring throttle decides the ring's value (motif 18), clamped, under its
 //     validity and an earlier change's guard; without one (NaN), exactly u0 + slope (t - t0).
 // The golden vectors (golden/attitude_v1_golden_ring.json) are replayed by the client's mirror
 // (the client, the client).
@@ -72,7 +72,7 @@ namespace KRPC.Bridge.Model.Tests
                 (AttitudeWrite.OptionReferenceRing & 2047) == 0, "a single new bit");
             Check (ReferenceRing.Stride == 8 && ReferenceRing.Capacity == 64 && ReferenceRing.ChannelDirection == 1 &&
                 ReferenceRing.ChannelLateral == 2 && ReferenceRing.ChannelThrottle == 4, "stride, capacity, channels");
-            Check (MainThrottle.MotifRing == 18 && MainThrottle.MotifDeclenche == 17, "motif 18 after K5's last");
+            Check (MainThrottle.MotifRing == 18 && MainThrottle.MotifDeclenche == 17, "motif 18 after option 512's last");
         }
 
         // ------------------------------------------------------------------ validation
@@ -230,7 +230,7 @@ namespace KRPC.Bridge.Model.Tests
                 (worst * 180.0 / Math.PI).ToString ("G4", CultureInfo.InvariantCulture));
         }
 
-        // ------------------------------------------------------------------ K5 under the ring
+        // ------------------------------------------------------------------ option 512 under the ring
 
         static void TestThrottleUnderRing ()
         {

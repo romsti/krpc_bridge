@@ -16,7 +16,7 @@
         AttitudeWrite.cs (every blocking motif blocks, the others do not), the roll
         command, the gimbal-roll coupling, and the fly-by-wire chain check against a
         stand-in of kRPC's PilotAddon (FakeKrpcPilot.cs).
-      * lateral force (chantier 19 suite, TranslationTests.cs): the differential-thrust
+      * lateral force (TranslationTests.cs): the differential-thrust
         motifs (zero-sum, bounded, their columns), the throttle box, the feed-forward that
         cancels the common deflection's torque, the shifted bounds, the write-time scale,
         the request validity, and a barge hover flown through the unchanged law.
@@ -34,13 +34,17 @@
         flight: proven for a correct replica, 1000 and out of tolerance for an earlier change's unit, out for
         real defects x2.5 and x0.4, the engines kept out, exact across restarts and a merge, no
         allocation per step, the jackknife's coverage.
-      * an earlier change a (SurfaceKappaRollTests.cs): the roll excitation (SurfaceKappaRoll.cs): its computed
+      * (SurfaceKappaRollTests.cs): the roll excitation (SurfaceKappaRoll.cs): its computed
         constants, born closed, every condition, the waveform and the plan, the stop, no allocation,
         and a closed loop on roll: proven within N_h batches, the leak of the inertia and wheel errors
         bounded, real roll defects out of tolerance.
       * (SurfaceOwnershipTests.cs): a surface engaged only on axes the loop owns (written by its
         own link at the previous step, still permitted), the axes a surface needs (its column's and its
         command's), the sanction bits, and the bumpless change of the law's M at an engagement.
+      * (ProvenRowsTests.cs): attitude_surfaces_v1 flags 128 (a surface engaged on its proven axes, the
+        roll row alone left out) and 256 (a roll written alone no longer holds the surfaces neutral): born
+        closed (every rule without them exactly the rule before them), the rows, the roll share,
+        and the coast and descent sequences of a recorded flight.
       * (CoastWriteTests.cs): option 16, the coast write bits 4 (surfaces out of the law) and 8
         (pitch/yaw holds its reference past 0.3 s): born closed, no existing rule changed, the bits.
       * (RcsInFlightTests.cs): option 32, the RCS torque in flight (RcsInFlight.cs): the dead zone
@@ -58,8 +62,12 @@
       * (GimbalAuthorityTests.cs): the pure part of gimbal_authority_v1 (GimbalAuthority.cs):
         quaternions in Unity's convention, a nozzle carried back to its pivot's rest pose, the
         authority per kN on the heavy booster's AR-1 Cluster.
-    It then writes golden vectors (JSON) that the Python mirror of the law replays
-    (the client): same inputs, same outputs.
+      * (AuthorityTests.cs, MassPropertiesTests.cs): the pure parts of authority_v1 (Authority.cs: the two
+        senses of a column set, the shared ctrlState command, the gimbal box corner against a brute force) and of
+        mass_properties_v1 (MassProperties.cs: CoM and tensor, rotation, drain rates against a finite difference,
+        the two sides of a decoupler, the rates between two reads).
+    It then writes golden vectors (JSON) that a client's Python mirror of the law replays:
+    same inputs, same outputs.
 
     Exit code 0 means every check passed. build.cmd runs it before the solution build.
     BridgeUseStubs keeps Directory.Build.targets from adding the KSP references.
@@ -86,6 +94,8 @@
     <Compile Include="Program.cs" />
     <Compile Include="ReflectionTests.cs" />
     <Compile Include="FakeKrpcPilot.cs" />
+    <Compile Include="NodeGuardTests.cs" />
+    <Compile Include="..\..\src\Plugins\Model\NodeGuard.cs" />
     <Compile Include="TranslationTests.cs" />
     <Compile Include="InactiveVesselTests.cs" />
     <Compile Include="PivotTests.cs" />
@@ -96,6 +106,12 @@
     <Compile Include="SurfaceKappaTests.cs" />
     <Compile Include="SurfaceKappaRollTests.cs" />
     <Compile Include="SurfaceOwnershipTests.cs" />
+    <Compile Include="MountCheckTests.cs" />
+    <Compile Include="ProvenRowsTests.cs" />
+    <Compile Include="OpposedHeldTests.cs" />
+    <Compile Include="PlacementTests.cs" />
+    <Compile Include="AuthorityTests.cs" />
+    <Compile Include="MassPropertiesTests.cs" />
     <Compile Include="ContactHoldTests.cs" />
     <Compile Include="CoastWriteTests.cs" />
     <Compile Include="RcsInFlightTests.cs" />
@@ -108,13 +124,19 @@
     <Compile Include="EngineAllocationTests.cs" />
     <Compile Include="EngineAllocationWriteTests.cs" />
     <Compile Include="RcsCombinedTests.cs" />
+    <Compile Include="AttitudeGainsTests.cs" />
     <Compile Include="..\..\src\Plugins\Model\AttitudeMath.cs" />
     <Compile Include="..\..\src\Plugins\Model\AttitudeWrite.cs" />
     <Compile Include="..\..\src\Plugins\Model\AttitudeTranslation.cs" />
+    <Compile Include="..\..\src\Plugins\Model\JointTranslation.cs" />
     <Compile Include="..\..\src\Plugins\Telemetry\ReflectionCache.cs" />
     <Compile Include="..\..\src\Plugins\Model\GimbalPivots.cs" />
     <Compile Include="..\..\src\Plugins\Model\EffectorRegistry.cs" />
     <Compile Include="..\..\src\Plugins\Model\SurfaceModel.cs" />
+    <Compile Include="..\..\src\Plugins\Model\MountCheck.cs" />
+    <Compile Include="..\..\src\Plugins\Model\Placement.cs" />
+    <Compile Include="..\..\src\Plugins\Model\Authority.cs" />
+    <Compile Include="..\..\src\Plugins\Model\MassProperties.cs" />
     <Compile Include="..\..\src\Plugins\Model\SurfaceKappa.cs" />
     <Compile Include="..\..\src\Plugins\Model\SurfaceKappaRoll.cs" />
     <Compile Include="..\..\src\Plugins\Model\RcsInFlight.cs" />
@@ -124,6 +146,7 @@
     <Compile Include="..\..\src\Plugins\Model\ReferenceRing.cs" />
     <Compile Include="..\..\src\Plugins\Model\EngineAllocation.cs" />
     <Compile Include="..\..\src\Plugins\Model\RcsCombined.cs" />
+    <Compile Include="..\..\src\Plugins\Model\AttitudeGainsLayout.cs" />
   </ItemGroup>
 
 </Project>

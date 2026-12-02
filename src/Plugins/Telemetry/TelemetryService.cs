@@ -24,15 +24,22 @@ namespace KRPC.Bridge.Telemetry
     [KRPCService (Name = "Telemetry", GameScene = GameScene.Flight)]
     public static partial class TelemetryService
     {
+        /// <summary>Always true once the Telemetry service has loaded: it resolves nothing by reflection.</summary>
         [KRPCProperty]
         public static bool Available { get { return true; } }
 
+        /// <summary>Returns "pong": a round trip that reads and writes nothing in the game.</summary>
         [KRPCProcedure]
         public static string Ping ()
         {
             return "pong";
         }
 
+        /// <summary>
+        /// Every ModuleEngines of the active vessel, in rows of nine doubles: part flight_id, engine
+        /// ordinal on the part, ignited (0/1), realized throttle (0-1), realized thrust (kN), max thrust
+        /// (kN), thrust limit (percent), independent throttle (0/1), independent percentage. Read-only.
+        /// </summary>
         [KRPCProcedure]
         public static IList<double> EngineSample ()
         {
@@ -59,6 +66,11 @@ namespace KRPC.Bridge.Telemetry
             return output;
         }
 
+        /// <summary>
+        /// Every ModuleGimbal of the active vessel, in rows of eight doubles: part flight_id, gimbal
+        /// ordinal on the part, locked (0/1), limiter (percent), range (degrees), then the measured local
+        /// actuation X/Y/Z in degrees, which lags a leased target by the response speed. Read-only.
+        /// </summary>
         [KRPCProcedure]
         public static IList<double> GimbalSample ()
         {

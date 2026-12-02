@@ -7,7 +7,7 @@ namespace KRPC.Bridge.Control
 {
     /// <summary>
     /// AttitudeV1 RPCs: the physics-rate attitude loop, in shadow (M2) or armed on the roll
-    /// only (M3). See AttitudeV1.cs, AttitudeWrite.cs and docs/API.md.
+    /// only (M3). See AttitudeV1.cs, AttitudeWrite.cs and docs/services/attitude_v1.md.
     /// </summary>
     public static partial class ControlService
     {
@@ -157,7 +157,7 @@ namespace KRPC.Bridge.Control
         /// acceleration instead of the live request's, and its throttle to a live ramp order of attitude_throttle_v1
         /// (motif 18); outside the span, nothing (the loop as without a ring). The ring renews neither the lease nor
         /// the standing reference's validity or age. A sequence not newer reads; an empty list clears the ring.
-        /// Returns layout attitude_reference_ring_v1 (see docs/API.md).
+        /// Returns layout attitude_reference_ring_v1 (see docs/services/attitude_v1.md).
         /// </summary>
         [KRPCProcedure]
         public static IList<double> AttitudeReferenceRingV1 (string token, int sequence, SCReferenceFrame frame,
@@ -167,7 +167,7 @@ namespace KRPC.Bridge.Control
         }
 
         /// <summary>
-        /// Lateral force (chantier 19 suite), born closed. (ax, ay, az) = the TOTAL horizontal
+        /// Lateral force, born closed. (ax, ay, az) = the TOTAL horizontal
         /// acceleration wanted from the engines (nose x thrust + translation), m/s^2, in frame
         /// (the frame of the V2 reference); valid until utValidUntil (game time). mode 0 stop,
         /// 1 differential thrust as two motif columns of the attitude allocation, 3 differential
@@ -194,7 +194,10 @@ namespace KRPC.Bridge.Control
         /// hold; the return is then layout 3, seven values appended (the model's authority, the
         /// measured share (NaN without evidence), its evidence, the RCS capacity without the
         /// headroom (N), the weaker-sign share kept, the largest held rotation fraction, the
-        /// bit-16 flags). See docs/API.md.
+        /// bit-16 flags). Bit 64 "wanted nose" (born closed, only on top of 23, 39 or 55: modes
+        /// 87, 103, 119): (ax, ay, az) is then the horizontal part of the unit nose the client
+        /// wants, and the total acceleration asked is that vector times the thrust acceleration of
+        /// each physics step; the return is unchanged. See docs/services/translation.md.
         /// </summary>
         [KRPCProcedure]
         public static IList<double> AttitudeTranslationV1 (string token, int sequence,
@@ -239,7 +242,7 @@ namespace KRPC.Bridge.Control
         /// <summary>
         /// Lateral-force frames of one armed vessel newer than sinceTick (attitude tick), in
         /// the six-value history header + length-prefixed layout of DynamicsFramesV3 (own
-        /// protocol 1, schema 1; see docs/API.md). Empty when never requested.
+        /// protocol 1, schema 1; see docs/services/translation.md). Empty when never requested.
         /// </summary>
         [KRPCProcedure]
         public static IList<double> AttitudeTranslationFramesV1 (string persistentId,
@@ -308,6 +311,24 @@ namespace KRPC.Bridge.Control
         public static IList<double> AttitudeCapabilitiesV1 ()
         {
             return AttitudeV1.Capabilities ();
+        }
+
+        /// <summary>
+        /// read-only, no token: the GAINS the AttitudeV1 law flies with for the vessel persistentId (decimal
+        /// string; empty = the active vessel), layout attitude_gains_v1 (protocol 1, schema 1). Header (7):
+        /// protocol, schema, persistent_id, tracked (1: the loop has an entry for that vessel, armed or in shadow,
+        /// and these are its own gains; 0: none, these are the born values an arming would get), mode and axes mask
+        /// of the entry (-1 untracked), gain count (22). Gains (22): the filter's omega_c (rad/s) and zeta, K_omega
+        /// pitch/yaw and roll (1/s), K_lin (1/s: the linear zone of the reference, w_r = K_lin e, answers in
+        /// 1/K_lin), eta, tau_pch (s), gamma, the effect floor (rad/s^2), the torque-error weights pitch/yaw and
+        /// roll, the alpha floor (rad/s^2), the default omega limit (rad/s), tau of the residual guard (s), the
+        /// allocation's iteration limit, and the per-axis guards (residual ratio and s, omega ratio, s and peak
+        /// window s, saturation ratio and s). Nothing is written; the vessel need not be loaded, armed nor active.
+        /// </summary>
+        [KRPCProcedure]
+        public static IList<double> AttitudeGainsV1 (string persistentId = "")
+        {
+            return AttitudeV1.ReadGains (persistentId);
         }
 
         /// <summary>
@@ -384,7 +405,12 @@ namespace KRPC.Bridge.Control
         /// steps (a step counts on an axis only while the surfaces carry at least 2/3 of the excited
         /// torque increment); 16 without 8 is refused. (born closed): with 8, ORed with 32,
         /// kappa's measured side on the physical inertia (Vessel.MOI plus the parallel-axis terms its
-        /// stock sum leaves out at the parts' CoMOffset); 32 without 8 is refused. Returns
+        /// stock sum leaves out at the parts' CoMOffset); 32 without 8 is refused. Mount check (
+        /// born closed): ORed with 64, armed, a surface whose torque per command (column times the linear
+        /// gain of its command law) opposes the other effectors' ctrlState column on an axis it answers is not
+        /// engaged (held neutral; sanction bits 18-20); 64 with mode 0 is refused. (born closed): with 64,
+        /// ORed with 512, such a surface is held neutral at every armed step of option 1, whoever writes its axes
+        /// (sanction bit 21 when held); 512 without 64 is refused. Returns
         /// [accepted (1), protocol (1), mode now (with its flags), surfaces answering a ctrlState
         /// axis, of which modeled, attitude tick] (NaN counts while the vessel is not loaded).
         /// Other modes are refused.
@@ -488,7 +514,8 @@ namespace KRPC.Bridge.Control
         /// fires at the first step s &lt;= 0 (the client signs s positive before the event), the ignition at the first
         /// step h &lt;= h_ign(v); both stay fired for the order.
         /// Valid until utValidUntil (game time); a renewal of the same kind keeps its runtime (episode, guard, fired
-        /// trigger). Returns layout attitude_throttle_v1 (accepted, then the last step's decision; see docs/API.md).
+        /// trigger). Returns layout attitude_throttle_v1 (accepted, then the last step's decision; see
+        /// docs/services/attitude_v1.md).
         /// </summary>
         [KRPCProcedure]
         public static IList<double> AttitudeThrottleV1 (string token, int sequence, int kind, SCReferenceFrame frame,
@@ -514,7 +541,7 @@ namespace KRPC.Bridge.Control
         /// <summary>
         /// Header: protocol, schema, row count, row stride (22), Earlyish hook registered,
         /// Earlyish calls, pump-fallback ticks, attitude tick, UT. Then one row per armed
-        /// vessel, see docs/API.md. Streamable.
+        /// vessel, see docs/services/attitude_v1.md. Streamable.
         /// </summary>
         [KRPCProcedure]
         public static IList<double> AttitudeStatusV1 ()
@@ -568,13 +595,37 @@ namespace KRPC.Bridge.Control
         /// module stride (31), pivot row count, pivot stride (12), summed maxThrust of every engine (kN),
         /// of the gimballed parts (kN), the vessel's authority per kN of that sum (x, y, z), its exact
         /// authority per kN (x, y, z), the centre of mass from the reference transform (body, m), every nozzle
-        /// carried to rest (1/0). Layout gimbal_authority_v1; see docs/API.md. A vessel not loaded: found 0,
-        /// no row.
+        /// carried to rest (1/0). Layout gimbal_authority_v1; see docs/services/gimbal_authority_v1.md. A vessel
+        /// not loaded: found 0, no row.
         /// </summary>
         [KRPCProcedure]
         public static IList<double> GimbalAuthorityV1 (string persistentId)
         {
             return GimbalAuthorityRead.Read (persistentId);
+        }
+
+        /// <summary>
+        /// read-only: the MOUNT CHECK of the control surfaces. For every ModuleControlSurface
+        /// of the loaded vessel persistentId (decimal string; empty = the active vessel), the sign of command,
+        /// deflection and torque for an axial flow NOSE FIRST and ENGINES FIRST, computed from the geometry and
+        /// KSP's own command law (FixedCtrlSurfaceUpdate: the deflection per unit of command is geometry only)
+        /// with the replica of SurfaceModelV1 at zero deflection, one pascal and the Mach mach (NaN or negative:
+        /// each part's machNumber now). Header: protocol (1), schema (1), persistentId, found, UT, Mach asked,
+        /// pressure of the columns (1 Pa), the stock command sign (-1: a positive command gives a negative body
+        /// torque), surface count, row stride (38), surfaces against the command nose first, engines first.
+        /// Row: part flightID, part persistentId, module index, status (0 exact, 3 unmodeled), reasons, axes
+        /// answered, ignorePitch, ignoreRoll, ignoreYaw, enabled, deflectionDirection, range (rad), authority
+        /// limiter (%), deploy, shielded, CoM below the surface, gain pitch roll yaw (rad per unit); nose first
+        /// then engines first: column x y z (N.m/rad per Pa, body), torque per command pitch roll yaw (N.m per
+        /// unit per Pa, on each axis's own body axis), sense pitch roll yaw (+1 with the command, -1 against, 0
+        /// none); the axes whose sense flips between the two flows. Layout mount_check_v1; see
+        /// docs/services/mount_check_v1.md.
+        /// Nothing is written; the vessel need not be armed nor active. A vessel not loaded: found 0, no row.
+        /// </summary>
+        [KRPCProcedure]
+        public static IList<double> MountCheckV1 (string persistentId, double mach = -1.0)
+        {
+            return AttitudeV1.MountCheckRead (persistentId, mach);
         }
     }
 }

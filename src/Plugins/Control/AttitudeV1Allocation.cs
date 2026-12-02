@@ -351,7 +351,7 @@ namespace KRPC.Bridge.Control
             al.ExceptionTick = ownTick;
             al.Exceptions++;
             if (al.Exceptions <= 5)
-                BridgeLog.Error ("AttitudeV1 allocation (ombre D264): " + exc);
+                BridgeLog.Error ("AttitudeV1 allocation (ombre): " + exc);
         }
 
         // Scratch (Unity main thread only).
@@ -551,6 +551,8 @@ namespace KRPC.Bridge.Control
         /// TranslationGap computes it, on this file's own fields: the translation layer is not touched. Only a request
         /// that asks a lateral force (AttitudeTranslation.RequestTranslates: bit 2, as the layer): a request of the
         /// differential alone (mode 53, (0, 0, 0)) is no demand.
+        /// (bit 64 of the mode): the request's vector is the nose the client wants; the demand is that nose times
+        /// the thrust acceleration of this step (AttitudeTranslation.DemandScale).
         /// </summary>
         static void AllocationDemand (Entry e, Vessel vessel, Transform reference, Vector3 com)
         {
@@ -571,14 +573,17 @@ namespace KRPC.Bridge.Control
                 Vector3 upBody = reference.InverseTransformDirection (AttitudeGeometry.Unit (upWorld));
                 var aFrame = t.Frame;
                 double rAx = t.Ax, rAy = t.Ay, rAz = t.Az;
-                RingLateral (e, ref aFrame, ref rAx, ref rAy, ref rAz);
+                bool ringServed = RingLateral (e, ref aFrame, ref rAx, ref rAy, ref rAz);
                 double norm = Math.Sqrt (rAx * rAx + rAy * rAy + rAz * rAz);
+                // (bit 64): the request's vector is a nose, in units of this step's thrust acceleration.
+                double scale = AttitudeTranslation.DemandScale (t.Mode, ringServed, thrustAccel);
                 Vector3 demandBody = new Vector3 (0f, 0f, 0f);
                 if (norm > 0.0) {
                     Vector3d dWorld = aFrame.DirectionToWorldSpace (new Vector3d (rAx / norm, rAy / norm, rAz / norm));
                     Vector3 unitWorld = AttitudeGeometry.Unit (new Vector3 ((float)dWorld.x, (float)dWorld.y,
                         (float)dWorld.z));
-                    demandBody = reference.InverseTransformDirection (AttitudeGeometry.Scale (unitWorld, (float)norm));
+                    demandBody = reference.InverseTransformDirection (
+                        AttitudeGeometry.Scale (unitWorld, (float)(norm * scale)));
                 }
                 allocUp [0] = upBody.x;
                 allocUp [1] = upBody.y;

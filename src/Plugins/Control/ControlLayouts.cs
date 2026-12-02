@@ -239,8 +239,48 @@ namespace KRPC.Bridge.Control
 
             Surfaces ();
             GimbalAuthorityLayout ();
+            MountCheckLayout ();
+            PlacementLayout ();
+            VehicleModelLayouts ();
             ThrottleLayout ();
             RingLayout ();
+            NodeGuardLayouts ();
+            GainsLayout ();
+        }
+
+        // ------------------------------------------------------------------ the law's gains
+
+        static void GainsLayout ()
+        {
+            var g = L ("attitude_gains_v1", AttitudeGainsLayout.Protocol, AttitudeGainsLayout.Schema,
+                LayoutRegistry.KindReturn, "attitude_gains_v1(persistent_id), read-only: the gains of the AttitudeV1 " +
+                "law for that vessel; tracked 1 = the loop's entry (armed or shadow), 0 = the born values an arming " +
+                "would get; mode, axes_mask -1 untracked; k_lin_1_s: the linear zone of the reference answers in " +
+                "1/k_lin; rad/s, rad/s2, 1/s, s");
+            g.Once ("header", AttitudeGainsLayout.HeaderFields);
+            g.Once ("gains", AttitudeGainsLayout.GainFields);
+            LayoutRegistry.Expect (g, "header", AttitudeGainsLayout.HeaderStride);
+            LayoutRegistry.Expect (g, "gains", AttitudeGainsLayout.GainStride);
+        }
+
+        // ------------------------------------------------------------------ NodeGuardV1
+
+        static void NodeGuardLayouts ()
+        {
+            var a = L ("node_guard_arm_v1", NodeGuard.Protocol, NodeGuard.Schema, LayoutRegistry.KindReturn,
+                "arm_node_guard_v1: armed (0/1), the pump tick, reason (0 armed, 1 sequence not newer)");
+            a.Once ("reply", "armed", "tick_arm", "reason");
+            LayoutRegistry.Expect (a, "reply", NodeGuard.ArmStride);
+            var b = L ("node_guard_beat_v1", NodeGuard.Protocol, NodeGuard.Schema, LayoutRegistry.KindReturn,
+                "heartbeat_node_guard_v1 and disarm_node_guard_v1: ok (0/1), the pump tick, dv integrated (m/s)");
+            b.Once ("reply", "ok", "tick", "dv_integrated");
+            LayoutRegistry.Expect (b, "reply", NodeGuard.BeatStride);
+            var s = L ("node_guard_state_v1", NodeGuard.Protocol, NodeGuard.Schema, LayoutRegistry.KindStatus,
+                "node_guard_state_v1(persistent_id): the contract of the watchdog of a node burn; reason_code 0 " +
+                "armed, 1 dv, 2 deadline, 3 cone, 4 heartbeat, 5 vessel, 6 lease, 7 disarmed, -1 none; ticks are " +
+                "pump ticks; m/s, m/s2, deg, s");
+            s.Once ("state", NodeGuard.StateFields);
+            LayoutRegistry.Expect (s, "state", NodeGuard.StateStride);
         }
 
         // ------------------------------------------------------------------ the main throttle
@@ -252,7 +292,7 @@ namespace KRPC.Bridge.Control
                 "h <= h_ign(v), 5 flip calage; state 0 idle, 1 writing, 2 held, 3 guard, 4 ended, 5 blocked; motif 0 " +
                 "none, 1 nul, 2 aide, 3 sous_rcs, 4 calage, 5 saturation, 6 sans_cardan, 7 hemisphere, 8 hors_autorite, " +
                 "9 cout, 10 sans_cout, 11 sans_mesure, 12 sans_loi, 13 garde_poussee, 14 schedule, 15 pulse, 16 avant, " +
-                "17 declenche, 18 anneau (the ramp order takes the reference ring's throttle, D252 K7); kind and sequence: the order now; decide_*, state, motif, decided: the last Earlyish's decision; " +
+                "17 declenche, 18 anneau (the ramp order takes the reference ring's throttle); kind and sequence: the order now; decide_*, state, motif, decided: the last Earlyish's decision; " +
                 "written, client_throttle: the last fly-by-wire (fly_by_wire_tick); a sequence not newer reads without change");
             t.Once ("reply", "accepted", "protocol", "schema", "kind", "sequence", "decide_kind", "decide_sequence",
                 "state", "motif", "decided",
@@ -288,7 +328,7 @@ namespace KRPC.Bridge.Control
                 LayoutRegistry.KindReturn, "gimbal_authority_v1(persistent_id); columns at the rest pose of the " +
                 "pivots for 1 kN of the part's engines (split by maxThrust), body frame about the current centre " +
                 "of mass, N.m/deg per kN; authority = sum |column| span per kN; per_kn_* of the header: per kN of " +
-                "the summed maxThrust of every engine; pivot rows only for modules mapped per pivot (D42)");
+                "the summed maxThrust of every engine; pivot rows only for modules mapped per pivot");
             a.Once ("header", J ("protocol", "schema", "persistent_id", "found", "ut", "module_count",
                 "module_stride", "pivot_count", "pivot_stride", "max_thrust_kn", "gimbal_max_thrust_kn",
                 X ("authority_per_kn_"), X ("exact_authority_per_kn_"), X ("com_from_reference_m_"),
@@ -303,6 +343,114 @@ namespace KRPC.Bridge.Control
             LayoutRegistry.Expect (a, "header", GimbalAuthorityRead.HeaderStride);
             LayoutRegistry.Expect (a, "modules", GimbalAuthorityRead.ModuleStride);
             LayoutRegistry.Expect (a, "pivots", GimbalAuthorityRead.PivotStride);
+        }
+
+        // ------------------------------------------------------------------ authority_v1 (B-1), mass_properties_v1 (B-5)
+
+        static string[] Senses (string prefix)
+        {
+            return J (X (prefix + "x_pos_"), X (prefix + "x_neg_"), X (prefix + "y_pos_"), X (prefix + "y_neg_"),
+                X (prefix + "z_pos_"), X (prefix + "z_neg_"));
+        }
+
+        static string[] Tensor (string prefix, string suffix)
+        {
+            return new [] { prefix + "xx" + suffix, prefix + "yy" + suffix, prefix + "zz" + suffix,
+                prefix + "xy" + suffix, prefix + "xz" + suffix, prefix + "yz" + suffix };
+        }
+
+        static void VehicleModelLayouts ()
+        {
+            var a = L ("authority_v1", Authority.Protocol, Authority.Schema, LayoutRegistry.KindReturn,
+                "authority_v1(persistent_id, pressure_atm); body frame (x pitch, y roll, z yaw), N.m about the current " +
+                "centre of mass, at full command on one axis; family 0 gimbal (full thrust at the pressure), 1 rcs, 2 " +
+                "wheel, 3 surface (KSP's GetPotentialTorque, out of the total), 4 total (gimbals + RCS and wheels on " +
+                "their shared command); status -1 absent, 0 exact, 2 approximate, 3 unmodeled; vector_<axis>_<sense>: " +
+                "the torque that realizes the authority of that axis and sense; module extras: gimbal full thrust kN, " +
+                "thrust now kN, mapped; rcs isp now, isp at the pressure, scale; wheel limiter, actuator mode, state; " +
+                "surface axes, limiter, range");
+            a.Once ("header", J ("protocol", "schema", "persistent_id", "found", "ut", "pressure_atm", "pressure_given",
+                "mach", "dynamic_pressure_pa", "precision_mode", X ("moi_kg_m2_"), X ("com_from_reference_m_"),
+                "engine_thrust_full_kn", "engine_thrust_now_kn", "family_count", "family_stride", "module_count",
+                "module_stride"));
+            a.Rows ("families", "@family_count", "@family_stride", J ("family", "modules", "usable", "status",
+                X ("authority_pos_", "_nm"), X ("authority_neg_", "_nm"), Senses ("vector_")));
+            a.Rows ("modules", "@module_count", "@module_stride", J ("family", "part_flight_id", "part_persistent_id",
+                "module_index", "usable", "status", X ("authority_pos_", "_nm"), X ("authority_neg_", "_nm"),
+                "extra_0", "extra_1", "extra_2"));
+            LayoutRegistry.Expect (a, "header", Authority.HeaderStride);
+            LayoutRegistry.Expect (a, "families", Authority.FamilyStride);
+            LayoutRegistry.Expect (a, "modules", Authority.ModuleStride);
+
+            var m = L ("mass_properties_v1", MassProperties.Protocol, MassProperties.Schema, LayoutRegistry.KindReturn,
+                "mass_properties_v1(persistent_id, mode); body frame, lengths from the reference transform, kg, m, " +
+                "kg.m^2, tensors xx yy zz xy xz yz; inertia about the centre of mass with the parallel-axis terms at " +
+                "the rigidbodies' centres; stock_moi = Vessel.MOI, stock_moi_replica = KSP's sum recomputed; rates " +
+                "from the per-part mass rates since the previous read (rates_status 0 none, 1 valid, 2 parts " +
+                "changed); fd_* the finite difference; decoupler kind 0 stack, 1 omni, 2 anchored; control_leaves " +
+                "1 when the control point is on the leaving side; part rows with mode bit 1");
+            m.Once ("header", J ("protocol", "schema", "persistent_id", "found", "ut", "mode", "part_count",
+                "physics_part_count", "mass_kg", "vessel_total_mass_kg", "dry_mass_kg", "resource_mass_kg",
+                X ("com_from_reference_m_"), X ("stock_com_from_reference_m_"), Tensor ("inertia_", "_kg_m2"),
+                X ("stock_moi_kg_m2_"), X ("stock_moi_replica_kg_m2_"), "rates_status", "rates_dt_s", "mass_rate_kg_s",
+                X ("com_rate_m_s_"), Tensor ("inertia_rate_", "_kg_m2_s"), X ("com_per_kg_", "_m_kg"),
+                Tensor ("inertia_per_kg_", "_m2"), X ("fd_com_rate_m_s_"), Tensor ("fd_inertia_rate_", "_kg_m2_s"),
+                "control_part_flight_id", "root_part_flight_id", "decoupler_count", "decoupler_stride",
+                "part_row_count", "part_row_stride"));
+            m.Rows ("decouplers", "@decoupler_count", "@decoupler_stride", J ("part_flight_id", "part_persistent_id",
+                "module_index", "kind", "decoupled", "inverse_stage", "separated_part_flight_id", "leaving_part_count",
+                "control_leaves", "leaving_mass_kg", X ("leaving_com_m_"), Tensor ("leaving_inertia_", "_kg_m2"),
+                "remaining_mass_kg", X ("remaining_com_m_"), Tensor ("remaining_inertia_", "_kg_m2")));
+            m.Rows ("parts", "@part_row_count", "@part_row_stride", J ("part_flight_id", "part_persistent_id",
+                "parent_index", "inverse_stage", "physics", "mass_kg", "dry_mass_kg", "resource_mass_kg",
+                X ("position_m_"), "mass_rate_kg_s"));
+            LayoutRegistry.Expect (m, "header", MassProperties.HeaderStride);
+            LayoutRegistry.Expect (m, "decouplers", MassProperties.DecouplerStride);
+            LayoutRegistry.Expect (m, "parts", MassProperties.PartStride);
+        }
+
+        // ------------------------------------------------------------------ PlacementV1: the re-entry bench
+
+        static void PlacementLayout ()
+        {
+            var a = L ("placement_v1", Placement.Protocol, Placement.Schema, LayoutRegistry.KindReturn,
+                "placement_status_v1(persistent_id), placement_surface_v1(...), placement_orbit_v1(...); kind 0 status, " +
+                "1 surface, 2 orbit; code 0 accepted, else the refusal (Placement.Code*); executed 1 when the active " +
+                "vessel was placed (mode bit 1), 0 for a dry run; elements of KSP's Orbit (deg, rad at UT); q in Pa; " +
+                "also placement_surface_body_v1(...) and placement_orbit_body_v1(...) (kinds 1 and 2): body_index is " +
+                "then the named body's, -1 unknown");
+            a.Once ("header", "protocol", "schema", "kind", "code", "executed", "mode", "ut", "vessel_persistent_id", "body_index", "sma_m", "eccentricity", "inclination_deg", "lan_deg", "arg_pe_deg", "mean_anomaly_rad", "periapsis_altitude_m", "apoapsis_altitude_m", "altitude_m", "speed_m_s", "terrain_altitude_m", "q_target_pa", "q_now_pa", "max_q_pa", "placements", "last_placement_ut", "settling", "latitude_deg", "longitude_deg");
+            LayoutRegistry.Expect (a, "header", Placement.HeaderStride);
+        }
+
+        // ------------------------------------------------------------------ mount check
+
+        static void MountCheckLayout ()
+        {
+            var a = L ("mount_check_v1", MountCheck.Protocol, MountCheck.Schema, LayoutRegistry.KindReturn,
+                "mount_check_v1(persistent_id, mach); per ModuleControlSurface, an axial flow of 1 Pa nose first " +
+                "then engines first at zero deflection: column (N.m/rad per Pa, body, about the current centre of " +
+                "mass), torque per unit of command on each ctrlState axis's own body axis (column x linear gain " +
+                "of FixedCtrlSurfaceUpdate), sense against the stock command sign (+1 with the command, -1 " +
+                "against, 0 none); identity: part_flight_id (conn.ident.part_flight_ids) and part_persistent_id " +
+                "(conn.ident.part_persistent_ids, surface_model_v1)");
+            string[] flow = { "column_nm_rad_pa_x", "column_nm_rad_pa_y", "column_nm_rad_pa_z",
+                "torque_per_command_nm_pa_pitch", "torque_per_command_nm_pa_roll", "torque_per_command_nm_pa_yaw",
+                "sense_pitch", "sense_roll", "sense_yaw" };
+            var nose = new string[flow.Length];
+            var engines = new string[flow.Length];
+            for (int i = 0; i < flow.Length; i++) {
+                nose [i] = "nose_" + flow [i];
+                engines [i] = "engines_" + flow [i];
+            }
+            a.Once ("header", "protocol", "schema", "persistent_id", "found", "ut", "mach", "pressure_pa",
+                "command_sign", "surface_count", "row_stride", "against_nose_first", "against_engines_first");
+            a.Rows ("surfaces", "@surface_count", "@row_stride", J ("part_flight_id", "part_persistent_id",
+                "module_index", "status", "reasons", "axes", "ignore_pitch", "ignore_roll", "ignore_yaw", "enabled",
+                "deflection_direction", "range_rad", "authority_limiter_pct", "deploy", "shielded", "com_below",
+                "gain_pitch_rad", "gain_roll_rad", "gain_yaw_rad", nose, engines, "flips"));
+            LayoutRegistry.Expect (a, "header", MountCheck.HeaderStride);
+            LayoutRegistry.Expect (a, "surfaces", MountCheck.RowStride);
         }
 
         // ------------------------------------------------------------------ SurfaceModelV1 (lot 3, 3.1)
@@ -332,10 +480,10 @@ namespace KRPC.Bridge.Control
                 "surface_model_v1 (attitude_surfaces_v1 mode 1 or 2); body frame; status 0 exact, 3 unmodeled; " +
                 "reasons bits 1 subclass, 2 rotor, 4 adjusters, 8 reflection, 16 no transform, 32 node lift, " +
                 "64 shielded, 128 identity, 256 not captured; sanctions bits 1/2/4 scale x/y/z, 8 lag, " +
-                "16 identity, 32 not armed, 64/128/256 scale x/y/z not proven (armed only, D161), " +
+                "16 identity, 32 not armed, 64/128/256 scale x/y/z not proven (armed only), " +
                 "512/1024/2048 kappa x/y/z not proven, 4096/8192/16384 kappa x/y/z out of tolerance (armed " +
-                "with mode flag 8 only, D166), 32768/65536/131072 axis x/y/z not owned by the loop for this " +
-                "step's engagement (armed only, D180); mode: base 0/1/2 ORed with 4 (N.m, D165) and 8 (kappa, D166); " +
+                "with mode flag 8 only), 32768/65536/131072 axis x/y/z not owned by the loop for this " +
+                "step's engagement (armed only); mode: base 0/1/2 ORed with 4 (N.m) and 8 (kappa); " +
                 "lag_outcome -1 not told, 0 same step, 1 previous step, 2 neither; " +
                 "mach_source 1 Earlyish, 2 after FlightIntegrator");
             l.Once ("header", SurfaceHeader);
@@ -353,15 +501,15 @@ namespace KRPC.Bridge.Control
 
             // the physical slope kappa (attitude_surfaces_v1 mode ORed with 8).
             var k = L ("surface_kappa_v1", SurfaceKappa.Protocol, SurfaceKappa.Schema, LayoutRegistry.KindStatus,
-                "surface_kappa_v1 (attitude_surfaces_v1 mode ORed with 8, D166); body axes 0 x, 1 y, 2 z; state 0 " +
+                "surface_kappa_v1 (attitude_surfaces_v1 mode ORed with 8); body axes 0 x, 1 y, 2 z; state 0 " +
                 "not proven, 1 proven (kappa +- t SE inside [band_min, band_max], the proof band), 2 out of " +
                 "tolerance (out_low..out_high, t on the jackknife's own dof out_dof, entirely outside, for the " +
-                "arming, D171); kappa: measured / law torque of the surfaces' deflections, the measured side with " +
-                "the gyroscopic torque (D171); rms in N.m (rms_fins_nm in the law's unit: kN.m without mode flag 4); " +
-                "schema 2 (D171/D172): band_min/band_max the proof band, out_* and rms_gyro_nm appended; schema 3 " +
-                "(D178/D179): leak_gate (mode ORed with 16: a step counts on an axis only while the non-surface " +
+                "arming); kappa: measured / law torque of the surfaces' deflections, the measured side with " +
+                "the gyroscopic torque; rms in N.m (rms_fins_nm in the law's unit: kN.m without mode flag 4); " +
+                "schema 2: band_min/band_max the proof band, out_* and rms_gyro_nm appended; schema 3: " +
+                "leak_gate (mode ORed with 16: a step counts on an axis only while the non-surface " +
                 "realized increment is at most 1/2 of the surfaces'), leak_refused (steps the gate refused), " +
-                "leak_beta (sum d m / sum d^2 of the counted steps, the collinear leak slope); schema 4 (D192): " +
+                "leak_beta (sum d m / sum d^2 of the counted steps, the collinear leak slope); schema 4: " +
                 "inertia_physical (mode ORed with 32: the measured side on Vessel.MOI plus the parallel-axis terms " +
                 "it leaves out), inertia_offset_kg_m2 (those terms, kg.m^2, whatever the flag)");
             k.Once ("header", SurfaceKappaHeader);
@@ -374,7 +522,7 @@ namespace KRPC.Bridge.Control
             // the client's window for the roll excitation, and its state (born closed).
             var x = L ("attitude_surfaces_roll_v1", SurfaceKappaRoll.Protocol, SurfaceKappaRoll.Schema,
                 LayoutRegistry.KindReturn,
-                "attitude_surfaces_roll_v1 (D176 a); state 0 off, 1 waiting, 2 exciting, 3 roll proven, 4 out of " +
+                "attitude_surfaces_roll_v1; state 0 off, 1 waiting, 2 exciting, 3 roll proven, 4 out of " +
                 "tolerance; reasons bits 1 no window, 2 not shadow with kappa, 4 loop without its fly-by-wire link, " +
                 "8 option 1 off, 16 the loop writes the roll or holds the surfaces, 32 roll proven, 64 an axis out of " +
                 "tolerance, 128 roll not counted, 256 no surface answers the roll, 512 exponential actuator, 1024 leak " +
@@ -522,11 +670,11 @@ namespace KRPC.Bridge.Control
                 "write_state 0 off, 1 writing, 2 fallback");
             b.Once ("block", J (AttitudeV1.AllocationFields, "attitude_tick", "ut", AttitudeV1.AllocationWriteFields));
             var r = L ("attitude_allocation_v1", AttitudeV1.AllocationBlockProtocol, AttitudeV1.AllocationBlockSchema,
-                LayoutRegistry.KindReturn, "option 4096 (D264); NaN values and state 0 without it");
+                LayoutRegistry.KindReturn, "option 4096; NaN values and state 0 without it");
             r.Once ("header", AllocationBlockHeader);
             r.Once ("block", J (AttitudeV1.AllocationFields, "attitude_tick", "ut", AttitudeV1.AllocationWriteFields));
             var f = L ("attitude_allocation_frames_v1", AttitudeV1.AllocationProtocolVersion,
-                AttitudeV1.AllocationSchemaVersion, LayoutRegistry.KindFrame, "option 4096 (D264), one frame per step; " +
+                AttitudeV1.AllocationSchemaVersion, LayoutRegistry.KindFrame, "option 4096, one frame per step; " +
                 reasons);
             f.Once ("header", J ("protocol", "schema", "attitude_tick", "ut", "persistent_id", AttitudeV1.AllocationFields,
                 AttitudeV1.AllocationWriteFields));

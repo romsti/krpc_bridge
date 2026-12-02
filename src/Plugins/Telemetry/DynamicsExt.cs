@@ -11,12 +11,12 @@ namespace KRPC.Bridge.Telemetry
 {
     /// <summary>
     /// DynamicsExtV1: supplemental quantities captured in the SAME Pump and physics tick as
-    /// DynamicsSnapshotV3, but transported separately so the v3 schema (and the clients that
-    /// decode it in their flight loop) stays byte-identical. Join the two by physics_tick
+    /// DynamicsSnapshotV3, but transported separately so the v3 schema (and PDG2, which
+    /// decodes it in the flight loop) stays byte-identical. Join the two by physics_tick
     /// and vessel persistent id.
     ///
     /// Born closed: nothing is captured until a client arms it with DynamicsExtEnableV1,
-    /// and the capture stops by itself when that lease runs out. See docs/API.md.
+    /// and the capture stops by itself when that lease runs out. See docs/services/dynamics_ext_v1.md.
     /// </summary>
     public static partial class TelemetryService
     {
@@ -312,66 +312,10 @@ namespace KRPC.Bridge.Telemetry
                 for (int m = 0; m < part.Modules.Count; m++) {
                     var engine = part.Modules [m] as ModuleEngines;
                     if (engine != null) {
-                        partEngines.Add (engine);
-                        double available = double.NaN, maxNow = double.NaN, ispNow = double.NaN;
-                        try {
-                            float pressureAtm = (float)part.staticPressureAtm;
-                            // Stock "max thrust at this atmosphere" (the dV app's own
-                            // function; no side effect). atmTemp is unused by the stock
-                            // body, so the default is passed on purpose.
-                            available = engine.MaxThrustOutputAtm (
-                                true, true, pressureAtm, 310.0, part.atmDensity);
-                            maxNow = engine.MaxThrustOutputAtm (
-                                true, false, pressureAtm, 310.0, part.atmDensity);
-                            ispNow = engine.atmosphereCurve.Evaluate (pressureAtm);
-                        } catch {
-                            engineAvailabilityValid = false;
-                        }
-                        double perThrottle = (engine.currentThrottle >= 0.01f &&
-                                engine.finalThrust > 0f)
-                            ? engine.finalThrust / (double)engine.currentThrottle
-                            : double.NaN;
-                        // CalculateThrust: massFlow = requested mass per tick (FuelUsage
-                        // included), scaled by the fraction actually delivered.
-                        double realizedFlow = (engine.EngineIgnited && engine.finalThrust > 0f)
-                            ? engine.MassFlow () * ((double)engine.propellantReqMet * 0.01)
-                              / dt * 1000.0
-                            : 0.0;
-                        double requestedFlow = (double)engine.requestedMassFlow * 1000.0;
-                        engineRows.Add (part.flightID);
-                        engineRows.Add (engineOrdinal);
-                        engineRows.Add (available);
-                        engineRows.Add (maxNow);
-                        engineRows.Add (perThrottle);
-                        engineRows.Add (realizedFlow);
-                        engineRows.Add (requestedFlow);
-                        engineRows.Add (ispNow);
-                        engineRows.Add (part.staticPressureAtm);
-                        engineRowCount++;
-                        if (IsFinite (available))
-                            sumAvailable += available;
-                        if (IsFinite (maxNow))
-                            sumMax += maxNow;
-                        sumFlow += realizedFlow;
-                        sumRequested += requestedFlow;
-
-                        // B column of this engine's thrust: dM/dT in N.m per kN, body.
-                        if (bValid) {
-                            Vector3 column = EngineThrustColumn (engine, com);
-                            Vector3 columnBody = reference.InverseTransformDirection (column);
-                            double u = engine.finalThrust;
-                            double du;
-                            bool haveDu = DeltaActuator (x, Key (part.flightID,
-                                engineOrdinal, BKindEngineThrust, 0), u, out du);
-                            AddBRow (bRows, part.flightID, engineOrdinal,
-                                BKindEngineThrust, 0, columnBody, u, du);
-                            bRowCount++;
-                            if (haveDu)
-                                AddScaled (bDeltaTorqueBody, columnBody, du);
-                            else
-                                bComplete = false;
-                        }
-                        engineOrdinal++;
+                        EngineRow (x, part, engine, partEngines, dt, com, reference, bValid, engineRows, bRows,
+                            bDeltaTorqueBody, ref engineOrdinal, ref engineRowCount, ref bRowCount,
+                            ref engineAvailabilityValid, ref bComplete, ref sumAvailable, ref sumMax, ref sumFlow,
+                            ref sumRequested);
                     }
 
                     var gimbal = part.Modules [m] as ModuleGimbal;
@@ -392,19 +336,7 @@ namespace KRPC.Bridge.Telemetry
 
                     var wheel = part.Modules [m] as ModuleReactionWheel;
                     if (wheel != null) {
-                        try {
-                            // ModuleReactionWheel.ActiveUpdate applies
-                            // part.AddTorque(ReferenceTransform.rotation * -inputVector),
-                            // inputVector in kN.m on the vessel (pitch, roll, yaw) = body axes.
-                            if (wheel.moduleIsEnabled && wheel.operational &&
-                                    wheel.wheelState == ModuleReactionWheel.WheelState.Active) {
-                                wheelTorqueBody [0] -= wheel.inputVector.x * 1000.0;
-                                wheelTorqueBody [1] -= wheel.inputVector.y * 1000.0;
-                                wheelTorqueBody [2] -= wheel.inputVector.z * 1000.0;
-                            }
-                        } catch {
-                            wheelValid = false;
-                        }
+                        WheelTorque (wheel, wheelTorqueBody, ref wheelValid);
                     }
 
                     var surface = part.Modules [m] as ModuleControlSurface;
@@ -468,7 +400,126 @@ namespace KRPC.Bridge.Telemetry
             double[] aeroTorque = Finite3 (v3, DynamicsV3.StateAeroTorqueBody)
                 ? Slice3 (v3, DynamicsV3.StateAeroTorqueBody) : null;
 
-            // ------------------------------------- INDI shadow
+            double[] predB, predM;
+            IndiShadow (x, st, v3, dt, haveOmegaDot, inertia, bValid, bComplete, bDeltaTorqueBody, auxTorque,
+                controlTorque, aeroTorque, ref caps, out predB, out predM);
+
+            // ---------------------------------------------- response to the last v2 frame
+            var responseRows = new List<double> ();
+            int responseRowCount = 0;
+            if (isActiveChannel && ResponseTracker.Follows (vessel.id)) {
+                ResponseTracker.Update (physicsTick);
+                responseRowCount = ResponseTracker.AppendRows (responseRows);
+                if (ResponseTracker.Tracking)
+                    caps |= CapResponseTracking;
+            }
+
+            // ---------------------------------------------------------------- frame
+            PushFrame (x, vessel, physicsTick, topologyGeneration, caps, st, engineRows, engineRowCount,
+                surfaceRows, surfaceRowCount, rcsRows, rcsRowCount, bRows, bRowCount, responseRows,
+                responseRowCount);
+
+            // ------------------------------------------------------- one-tick memory
+            RememberTick (x, physicsTick, topologyGeneration, v3, haveOmegaDot, predB, predM, controlTorque,
+                auxTorque, aeroTorque);
+        }
+
+        // Capture: one engine's row (availability, flow), its sums and its thrust column of the B matrix.
+        static void EngineRow (
+            DynamicsExtState x, Part part, ModuleEngines engine, List<ModuleEngines> partEngines, double dt,
+            Vector3 com, Transform reference, bool bValid, List<double> engineRows, List<double> bRows,
+            double[] bDeltaTorqueBody, ref int engineOrdinal, ref int engineRowCount, ref int bRowCount,
+            ref bool engineAvailabilityValid, ref bool bComplete, ref double sumAvailable, ref double sumMax,
+            ref double sumFlow, ref double sumRequested)
+        {
+            partEngines.Add (engine);
+            double available = double.NaN, maxNow = double.NaN, ispNow = double.NaN;
+            try {
+                float pressureAtm = (float)part.staticPressureAtm;
+                // Stock "max thrust at this atmosphere" (the dV app's own
+                // function; no side effect). atmTemp is unused by the stock
+                // body, so the default is passed on purpose.
+                available = engine.MaxThrustOutputAtm (
+                    true, true, pressureAtm, 310.0, part.atmDensity);
+                maxNow = engine.MaxThrustOutputAtm (
+                    true, false, pressureAtm, 310.0, part.atmDensity);
+                ispNow = engine.atmosphereCurve.Evaluate (pressureAtm);
+            } catch {
+                engineAvailabilityValid = false;
+            }
+            double perThrottle = (engine.currentThrottle >= 0.01f &&
+                    engine.finalThrust > 0f)
+                ? engine.finalThrust / (double)engine.currentThrottle
+                : double.NaN;
+            // CalculateThrust: massFlow = requested mass per tick (FuelUsage
+            // included), scaled by the fraction actually delivered.
+            double realizedFlow = (engine.EngineIgnited && engine.finalThrust > 0f)
+                ? engine.MassFlow () * ((double)engine.propellantReqMet * 0.01)
+                  / dt * 1000.0
+                : 0.0;
+            double requestedFlow = (double)engine.requestedMassFlow * 1000.0;
+            engineRows.Add (part.flightID);
+            engineRows.Add (engineOrdinal);
+            engineRows.Add (available);
+            engineRows.Add (maxNow);
+            engineRows.Add (perThrottle);
+            engineRows.Add (realizedFlow);
+            engineRows.Add (requestedFlow);
+            engineRows.Add (ispNow);
+            engineRows.Add (part.staticPressureAtm);
+            engineRowCount++;
+            if (IsFinite (available))
+                sumAvailable += available;
+            if (IsFinite (maxNow))
+                sumMax += maxNow;
+            sumFlow += realizedFlow;
+            sumRequested += requestedFlow;
+
+            // B column of this engine's thrust: dM/dT in N.m per kN, body.
+            if (bValid) {
+                Vector3 column = EngineThrustColumn (engine, com);
+                Vector3 columnBody = reference.InverseTransformDirection (column);
+                double u = engine.finalThrust;
+                double du;
+                bool haveDu = DeltaActuator (x, Key (part.flightID,
+                    engineOrdinal, BKindEngineThrust, 0), u, out du);
+                AddBRow (bRows, part.flightID, engineOrdinal,
+                    BKindEngineThrust, 0, columnBody, u, du);
+                bRowCount++;
+                if (haveDu)
+                    AddScaled (bDeltaTorqueBody, columnBody, du);
+                else
+                    bComplete = false;
+            }
+            engineOrdinal++;
+        }
+
+        // Capture: one reaction wheel's realized torque (body, N.m).
+        static void WheelTorque (ModuleReactionWheel wheel, double[] wheelTorqueBody, ref bool wheelValid)
+        {
+            try {
+                // ModuleReactionWheel.ActiveUpdate applies
+                // part.AddTorque(ReferenceTransform.rotation * -inputVector),
+                // inputVector in kN.m on the vessel (pitch, roll, yaw) = body axes.
+                if (wheel.moduleIsEnabled && wheel.operational &&
+                        wheel.wheelState == ModuleReactionWheel.WheelState.Active) {
+                    wheelTorqueBody [0] -= wheel.inputVector.x * 1000.0;
+                    wheelTorqueBody [1] -= wheel.inputVector.y * 1000.0;
+                    wheelTorqueBody [2] -= wheel.inputVector.z * 1000.0;
+                }
+            } catch {
+                wheelValid = false;
+            }
+        }
+
+        // Capture: the INDI shadow (delta omega_dot, the predictions B and M of the increment, the residuals and
+        // the filtered one); returns the predictions B and M kept for the next tick.
+        static void IndiShadow (
+            DynamicsExtState x, double[] st, double[] v3, double dt, bool haveOmegaDot, double[] inertia,
+            bool bValid, bool bComplete, double[] bDeltaTorqueBody, double[] auxTorque, double[] controlTorque,
+            double[] aeroTorque, ref long caps, out double[] predBOut, out double[] predMOut)
+        {
+            // ------------------------------------- INDI shadow (plan GNC 10.8, point 7)
             // Delta omega_dot measured at tick k, predictions for the increment captured at
             // tick k, residual of tick k against the prediction of tick k-1 (lag 1: the
             // actuator state read in FixedUpdate k acts during the physics step after it).
@@ -539,18 +590,17 @@ namespace KRPC.Bridge.Telemetry
             st [49] = IndiFilterTauSeconds;
             st [50] = IndiLagTicks;
             st [51] = x.validStreak;
+            predBOut = predB;
+            predMOut = predM;
+        }
 
-            // ---------------------------------------------- response to the last v2 frame
-            var responseRows = new List<double> ();
-            int responseRowCount = 0;
-            if (isActiveChannel && ResponseTracker.Follows (vessel.id)) {
-                ResponseTracker.Update (physicsTick);
-                responseRowCount = ResponseTracker.AppendRows (responseRows);
-                if (ResponseTracker.Tracking)
-                    caps |= CapResponseTracking;
-            }
-
-            // ---------------------------------------------------------------- frame
+        // Capture: the frame of this tick, pushed to the channel's ring.
+        static void PushFrame (
+            DynamicsExtState x, Vessel vessel, long physicsTick, long topologyGeneration, long caps, double[] st,
+            List<double> engineRows, int engineRowCount, List<double> surfaceRows, int surfaceRowCount,
+            List<double> rcsRows, int rcsRowCount, List<double> bRows, int bRowCount, List<double> responseRows,
+            int responseRowCount)
+        {
             var frame = new List<double> (
                 HeaderStride + StateStride + engineRows.Count + surfaceRows.Count +
                 rcsRows.Count + bRows.Count + responseRows.Count + ClockStride) {
@@ -586,8 +636,13 @@ namespace KRPC.Bridge.Telemetry
             x.latestTick = physicsTick;
             x.latestCapabilities = caps;
             x.history.Push (frame);
+        }
 
-            // ------------------------------------------------------- one-tick memory
+        // Capture: the one-tick memory of the next tick's differences.
+        static void RememberTick (
+            DynamicsExtState x, long physicsTick, long topologyGeneration, double[] v3, bool haveOmegaDot,
+            double[] predB, double[] predM, double[] controlTorque, double[] auxTorque, double[] aeroTorque)
+        {
             x.havePrevious = true;
             x.previousTick = physicsTick;
             x.previousTopology = topologyGeneration;

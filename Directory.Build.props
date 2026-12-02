@@ -13,9 +13,11 @@
     <ManagedPath>$(KSPRoot)\KSP_x64_Data\Managed</ManagedPath>
     <KRPCPath Condition="'$(KRPCPath)'==''">$(KSPRoot)\GameData\kRPC</KRPCPath>
     <!-- The kRPC we compile against: 0.7 turned some tuples into structs (SpaceCenter.Wrench),
-         so the few sites that read them pick their form with KRPC_07 (Directory.Build.targets,
-         where a stubs build can be told apart). Read from the installed kRPC.version, never
-         guessed. -->
+         so the few sites that read them pick their form with KRPC_07, defined for 0.7 and every
+         later version (0.8 keeps the shapes; KRPC_08 from 0.8 on). Directory.Build.targets reads
+         MAJOR.MINOR there, where a stubs build can be told apart. Read from the installed
+         kRPC.version, never guessed. Since 3.0.0 the bridge targets kRPC 0.8: point KSPROOT
+         (tools\find_ksp.py reads it first) at an install whose GameData\kRPC is 0.8.0. -->
     <KRPCVersionText Condition="Exists('$(KRPCPath)\kRPC.version')">$([System.IO.File]::ReadAllText('$(KRPCPath)\kRPC.version'))</KRPCVersionText>
 
     <!-- KSP 1.12 is Unity 2019.4 on the .NET 4.x scripting runtime. -->
@@ -29,6 +31,9 @@
 
     <!-- Nothing we build is ever satellite-deployed, and the .pdb is useless in KSP. -->
     <DebugType>none</DebugType>
+    <!-- No path of the machine that builds may reach a shipped file: with no PDB the compiler writes none
+         today, and should one ever be emitted (a PDB, a caller path), the checkout's folder reads /_/. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 
     <!-- kRPC reads the XML next to each DLL to build the Python docstrings. -->

@@ -244,7 +244,7 @@ namespace KRPC.Bridge.Model.Tests
             var slow = RollLoop (true, 1.0 / 20.0, 40 * deg, 6000, out over, out mono);
             // the effect 20 times smaller than modelled: the incremental law still converges (0 < b / b_hat < 2), slower;
             // but the square-root profile brakes on the modelled authority, 20 times too large: it overshoots (measured
-            // here, reported: the ground check of K6 measures the roll column before arming, the client)
+            // here, reported: the ground check of option 1024 measures the roll column before arming, the client)
             slowOvershoot = over;
             Check (Math.Abs (slow [slow.Length - 1]) < 0.5 * deg && Math.Abs (slow [at]) > 0.5 * deg && over < 40 * deg,
                 "RCS roll column overestimated x20: converges, slower, never diverges: " + slow [at] / deg + " deg when " +

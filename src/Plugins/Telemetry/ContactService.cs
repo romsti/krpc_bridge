@@ -45,7 +45,7 @@ namespace KRPC.Bridge.Telemetry
         /// suspensionDistance, springRatio, damperRatio, maximumLoad, targetPosition, the damage module's
         /// impactTolerance, stressTolerance, isDamaged, the part's crashTolerance, the wheel module's radius.
         /// Body frame about the current centre of mass, metres; NaN for what the part has not. A vessel not
-        /// loaded: found 0, no row. See docs/API.md, "Legs geometry".
+        /// loaded: found 0, no row. See docs/services/legs_geometry_v1.md.
         /// </summary>
         /// <param name="persistentId">The vessel's persistentId as a decimal string; empty for the active vessel.</param>
         [KRPCProcedure]

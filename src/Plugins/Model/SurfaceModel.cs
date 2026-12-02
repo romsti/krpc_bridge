@@ -9,7 +9,7 @@ namespace KRPC.Bridge.Model
     // into the plain inputs below once per physics step and calls these functions.
     //
     // Source of every formula: KSP 1.12.5 Assembly-CSharp (sha256 d9e42483...), decompiled with
-    // ilspycmd through an assembly inspector (the member, and the whole type where the
+    // ilspycmd through the ksp_knowledge server (decompile_member, and the whole type where the
     // server returned a neighbour): ModuleControlSurface.FixedUpdate, CtrlSurfaceUpdate,
     // FixedCtrlSurfaceUpdate, ModuleLiftingSurface.SetupCoefficients, GetLiftVector,
     // GetDragVector (4 arguments), ApplyLiftForceAdjustments. What the game does each physics
@@ -35,7 +35,7 @@ namespace KRPC.Bridge.Model
     //              AngleAxis(deflection, right) * neutral.
     //   5. moving part: unless alwaysRecomputeLift is false and localRotation == neutral (Unity's
     //              quaternion equality: Quaternion.Dot, rounded to float at its return, > 0.999999f;
-    //              |deflection| below ~0.16 deg; the game side calls Unity's operator itself, 
+    //              |deflection| below ~0.16 deg; the game side calls Unity's operator itself;
     //              within RotationBandLoDeg-HiDeg, ~0.140-0.179 deg, it depends on the stored
     //              quaternion's last bits and cannot be predicted from the deflection), lv = lv0
     //              rotated by `deflection` degrees about the hinge (baseTransform.rotation * right),
@@ -156,7 +156,52 @@ namespace KRPC.Bridge.Model
         // origin, while the physics puts it at rb.worldCenterOfMass, the origin plus the part's CoMOffset
         // (FlightIntegrator sets rb.centerOfMass = CoMOffset at every step). Changing it starts a fresh estimator.
         internal const int ModeFlagKappaInertia = 32;
-        internal const int ModeFlags = ModeFlagNewtonMetres | ModeFlagKappa | ModeFlagKappaLeak | ModeFlagKappaInertia;
+        // Mount check (born closed), ORed into mode 1 or 2 (with or without the other flags):
+        // armed, a surface whose torque per unit of command on a ctrlState axis it answers (its column on the
+        // body axis times its command gain, the linear coefficient of FixedCtrlSurfaceUpdate) has the sign
+        // OPPOSITE to the non-surface ctrlState column of that axis (RCS and wheels, the stock convention when
+        // there is none) is not engaged: it stays neutralized exactly as option 1 holds it, and the sanction
+        // bits 18-20 say on which axes. KSP's command law is geometry only (the gain does not follow the flow),
+        // the column follows the flow (it changes sign between nose first and engines first): a fin mounted
+        // for one flow pushes against the command in the other, and engaged, the law would count it as an
+        // actuator answering a command of the wrong sign (gain +0.74 kept while the roll column went
+        // from -216 to +406 kN.m/rad). Without the flag nothing changes, to the bit.
+        internal const int ModeFlagOpposed = 64;
+        // (born closed), ORed into mode 1 or 2: a surface ENGAGED ON ITS PROVEN AXES. Armed, a surface whose
+        // column contributes to an axis whose scale or kappa is not proven yet is no longer kept out as
+        // a whole: its column enters the law on its proven body rows only (EngagedRows), the torque it puts on the
+        // other row is a disturbance the law measures (its residual), and the loop need not own that ctrlState axis
+        // (NeededAxes). Only the roll row may be left out (PartialAdmissible: no gate hands pitch or yaw back), never
+        // a row out of tolerance, and the surfaces so engaged must not push the proven rows through the roll command
+        // more than CrossShareMax of their own diagonal (CrossBounded): whoever writes the roll then moves them.
+        // Their roll response is not in the roll column: the roll gate of option 1 holds the loop's roll back unless
+        // that unmodeled effectiveness stays within AttitudeWrite.RollShareMax of the vessel's other roll column
+        // (AttitudeWrite.RollSurfaceGate, the overload). a recorded flight: pitch and yaw proven,
+        // roll not, the fins neutral through the whole descent. Without the flag nothing changes, to the bit.
+        internal const int ModeFlagProvenRows = 128;
+        // (born closed), ORed into mode 1 or 2: a ROLL WRITTEN ALONE no longer holds the surfaces neutral
+        // (AttitudeWrite.NeutralizeSurfaces, the overload: the term of a roll the surfaces answer, written at the
+        // last fly-by-wire without pitch/yaw, is dropped). The roll gate then holds the loop's roll back to the
+        // AutoPilot, unless the surfaces' unmodeled roll effectiveness stays within AttitudeWrite.RollShareMax of the
+        // vessel's other roll column, when the loop keeps it (a pointed roll stays held). The lock the client otherwise
+        // works around. Without the flag nothing changes, to the bit.
+        internal const int ModeFlagRollAloneFree = 256;
+        // (born closed), ORed into a mode that carries ModeFlagOpposed (64): an opposed surface is HELD NEUTRAL, not
+        // only kept out of the law. With 64 alone, a surface found opposed is out, and out it follows the served ctrlState
+        // like any stock surface, held neutral by option 1 only at the steps option 1 neutralizes (the loop writing pitch/yaw
+        // now or at the last fly-by-wire; with 256 a roll written alone no longer counts): whoever writes the roll -- the
+        // loop, the kRPC AutoPilot -- then moves a fin that pushes against it (a recorded flight,
+        // fins piloted by KSP, corr(ctrl_roll, fins' torque) = +0.96, the roll from -2 to +8.7 deg/s, command saturated).
+        // With 512, armed, at every Earlyish where option 1 is active and the loop is armed, each surface whose last
+        // verdict of the mount check is opposed on any axis (OpposedVerdict: kept between its captures, reset at every
+        // arming and with 64) gets deflectionDirection = 0 for the step, as option 1 holds it, put back at
+        // BetterLateThanNever; it no longer answers a ctrlState axis for the roll gate nor for option 1's own decision. The
+        // price is option 1's: the whole surface, pitch and yaw with the roll (the field is per module). Nothing is
+        // persisted, no KSPField is written (ignorePitch/Yaw/Roll stay the client's). 512 without 64 is refused.
+        // Without the flag nothing changes, to the bit.
+        internal const int ModeFlagOpposedHeld = 512;
+        internal const int ModeFlags = ModeFlagNewtonMetres | ModeFlagKappa | ModeFlagKappaLeak | ModeFlagKappaInertia |
+            ModeFlagOpposed | ModeFlagProvenRows | ModeFlagRollAloneFree | ModeFlagOpposedHeld;
 
         // Surface status (row offset 2): the effector registry's codes.
         internal const int StatusExact = EffectorRegistry.StatusExact;
@@ -190,7 +235,7 @@ namespace KRPC.Bridge.Model
         internal const int SanctionUnproven = SanctionUnprovenX | SanctionUnprovenY | SanctionUnprovenZ;
         // armed with ModeFlagKappa only: the physical slope kappa of a body axis is not proven
         // (bits 9-11), or out of tolerance for the arming (bits 12-14). Not family blocks: per
-        // surface, like the bits (a surface acting on such an axis stays out).
+        // surface, like the scale guard's bits (a surface acting on such an axis stays out).
         internal const int SanctionKappaUnprovenShift = 9;
         internal const int SanctionKappaOutShift = 12;
         internal const int SanctionKappaUnproven = 7 << SanctionKappaUnprovenShift;
@@ -202,8 +247,23 @@ namespace KRPC.Bridge.Model
         // (EngagementAxes), stays out -- another regulator (the kRPC AutoPilot) drives it there.
         internal const int SanctionNotOwnedShift = 15;
         internal const int SanctionNotOwned = 7 << SanctionNotOwnedShift;
+        // Mount check (ModeFlagOpposed, armed only): a surface's torque per command on the ctrlState axis
+        // (bit 18 pitch x, 19 roll y, 20 yaw z) has the sign opposite to the vessel's other effectors there
+        // (OpposedAxes). Not a family block: that surface stays out, the others may be engaged.
+        internal const int SanctionOpposedShift = 18;
+        internal const int SanctionOpposed = 7 << SanctionOpposedShift;
         internal const int SanctionPerSurface = SanctionIdentity | SanctionUnproven | SanctionKappaUnproven |
-            SanctionKappaOut | SanctionNotOwned;
+            SanctionKappaOut | SanctionNotOwned | SanctionOpposed;
+        // (ModeFlagOpposedHeld, armed only): at least one surface is held neutral this step by its opposed verdict
+        // (informational, never a family block: it only says the hold ran).
+        internal const int SanctionOpposedHeld = 1 << 21;
+
+        /// <summary>
+        /// The sign every stock effector of the bridge's columns shares: a positive ctrlState command gives
+        /// a negative body torque on its own axis (AttitudeGeometry: the wheel and RCS formulas, AddSurface).
+        /// The reference of OpposedAxes on an axis where the other effectors have no column.
+        /// </summary>
+        internal const double StockCommandSign = -1.0;
 
         // ------------------------------------------------------------- thresholds
         /// <summary>Identity: |F_model - F_real| / |F_real| below this (plan 3.1, step 1).</summary>
@@ -267,6 +327,9 @@ namespace KRPC.Bridge.Model
             // the flags (unit 4, kappa 8) mean something only with the model on;
             // the leak gate (16) only with kappa (8); the physical inertia (32) likewise.
             if ((flags & (ModeFlagKappaLeak | ModeFlagKappaInertia)) != 0 && (flags & ModeFlagKappa) == 0)
+                return false;
+            // the hold of the opposed surfaces (512) only with the mount check (64) that judges them.
+            if ((flags & ModeFlagOpposedHeld) != 0 && (flags & ModeFlagOpposed) == 0)
                 return false;
             return flags == 0 || ((flags & ~ModeFlags) == 0 && baseMode != ModeOff);
         }
@@ -355,6 +418,131 @@ namespace KRPC.Bridge.Model
         internal static int EngagementAxes (double[] column, SurfaceCommand c)
         {
             return (ContributedAxes (column) | CommandedAxes (c)) & 7;
+        }
+
+        /// <summary>
+        /// Mount check (ModeFlagOpposed): the ctrlState axes (bit 0 pitch, 1 roll, 2 yaw) on which the
+        /// surface's torque per unit of command -- column on the body axis a (any unit per degree) times the
+        /// LINEAR gain of its command law on ctrlState axis a (TargetGradient at zero command: geometry only,
+        /// never cut by a clamp) -- has the sign opposite to `reference[a]` (the sign the vessel's other
+        /// effectors give a positive command there; 0 or NaN: StockCommandSign). An axis whose torque per
+        /// command is within IdentityTolerance of the largest of the three (ContributedAxes' floor: the
+        /// replica's own precision) says nothing. Pure; `gain` is scratch (3).
+        /// </summary>
+        internal static int OpposedAxes (double[] column, SurfaceCommand nominal, double[] reference, double[] gain)
+        {
+            TargetGradient (nominal, 0.0, 0.0, 0.0, gain);
+            double t0 = column [0] * gain [0], t1 = column [1] * gain [1], t2 = column [2] * gain [2];
+            double max = Math.Max (Math.Abs (t0), Math.Max (Math.Abs (t1), Math.Abs (t2)));
+            if (!(max > 0.0) || double.IsInfinity (max))
+                return 0;
+            double floor = IdentityTolerance * max;
+            int axes = 0;
+            for (int a = 0; a < 3; a++) {
+                double t = a == 0 ? t0 : (a == 1 ? t1 : t2);
+                if (!(Math.Abs (t) > floor))
+                    continue;
+                double r = reference == null ? 0.0 : reference [a];
+                double s = r > 0.0 ? 1.0 : (r < 0.0 ? -1.0 : StockCommandSign);
+                if (t * s < 0.0)
+                    axes |= 1 << a;
+            }
+            return axes;
+        }
+
+        /// <summary>
+        /// (ModeFlagOpposedHeld): the surface's opposed verdict after this step's engagement. `judged`, OpposedAxes
+        /// was computed from this step's capture of the surface: its axes are the verdict (0: not opposed, released);
+        /// otherwise the last verdict stands (a surface not captured at this capture keeps the one of its last capture,
+        /// so the hold does not flicker between captures). Pure; the caller resets it to 0 at every arming, and when the
+        /// mount check is off or the model not armed.
+        /// </summary>
+        internal static int OpposedVerdict (int previous, bool judged, int axesNow)
+        {
+            return judged ? axesNow & 7 : previous & 7;
+        }
+
+        /// <summary>
+        /// the surface is held neutral by its verdict at this step's Earlyish -- the flag, the model armed, an
+        /// opposed verdict on any axis, and not engaged (an engaged surface is never opposed: OpposedAxes 0 is one of
+        /// the engagement's conditions; kept for the rule's own safety). Pure.
+        /// </summary>
+        internal static bool OpposedHeld (bool flagHeld, int mode, int verdict, bool engaged)
+        {
+            return flagHeld && mode == ModeArmed && (verdict & 7) != 0 && !engaged;
+        }
+
+        // ------------------------------------------------------------- engaged on the proven axes
+
+        /// <summary>
+        /// what the surfaces engaged with their roll row left out may push the proven rows (pitch x, yaw z)
+        /// through the roll command, per unit, against what they push them through their own command there: the
+        /// roll is then written by whoever owns it (the AutoPilot when the roll gate holds the loop's back).
+        /// </summary>
+        internal const double CrossShareMax = 0.25;
+
+        /// <summary>
+        /// the body rows (bit 0 x, 1 y, 2 z) on which an engaged surface's column enters the law. Without
+        /// the flag: all three when every contributed axis is proven by the scale guard (`proven`) and
+        /// by kappa (`kappaProven`, 7 without the kappa flag), else none -- the surface is kept out as a whole. With
+        /// it: all three less the contributed axes not proven by both; none when no contributed axis is left, or
+        /// when a contributed axis is out of tolerance (`kappaOut`, sticky for the arming). An axis the column does
+        /// not contribute to (below the replica's precision) stays in, as without the flag. Pure.
+        /// </summary>
+        internal static int EngagedRows (int contributed, int proven, int kappaProven, int kappaOut, bool provenRows)
+        {
+            contributed &= 7;
+            int dropped = contributed & ~(proven & kappaProven) & 7;
+            if (!provenRows)
+                return dropped == 0 ? 7 : 0;
+            if ((contributed & kappaOut) != 0 || (dropped != 0 && (contributed & ~dropped) == 0))
+                return 0;
+            return 7 & ~dropped;
+        }
+
+        /// <summary>
+        /// a surface may be engaged on `rows` only when it has one, and when the only axis left out of
+        /// them, among those its column contributes to and its command answers, is the roll (bit 1): the roll
+        /// gate of option 1 can hand the roll back to the AutoPilot, nothing hands pitch or yaw back. Rows equal to
+        /// every such axis: true. Pure.
+        /// </summary>
+        internal static bool PartialAdmissible (int rows, int contributed, int commanded)
+        {
+            rows &= 7;
+            return (rows & contributed) != 0 && (((contributed | commanded) & ~rows) & 5) == 0;
+        }
+
+        /// <summary>
+        /// the axes the loop must own for an engagement on `rows`: an earlier change's EngagementAxes, less the roll when
+        /// the roll row is left out (its command is whoever's writes the roll, a disturbance of the proven rows
+        /// bounded by CrossBounded). Without the flag: exactly EngagementAxes.
+        /// </summary>
+        internal static int NeededAxes (int engagementAxes, int rows, bool provenRows)
+        {
+            engagementAxes &= 7;
+            if (!provenRows || (rows & 2) != 0)
+                return engagementAxes;
+            return engagementAxes & ~2;
+        }
+
+        /// <summary>
+        /// the surfaces engaged with their roll row left out push the proven rows through the roll command
+        /// (`cross[k]`, sum over them of column_k x roll gain) at most CrossShareMax of what they push them through
+        /// their own command (`diagonal[k]`, sum of column_k x gain_k), on each of pitch x (k 0) and yaw z (k 2) in
+        /// `rows`. A symmetric set of fins cancels its cross terms; a lost fin does not. Non-finite: false. Pure.
+        /// </summary>
+        internal static bool CrossBounded (double[] cross, double[] diagonal, int rows)
+        {
+            for (int k = 0; k < 3; k += 2) {
+                if ((rows & (1 << k)) == 0)
+                    continue;
+                double c = Math.Abs (cross [k]), d = Math.Abs (diagonal [k]);
+                if (double.IsNaN (c) || double.IsNaN (d) || double.IsInfinity (c) || double.IsInfinity (d))
+                    return false;
+                if (c > CrossShareMax * d)
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>the loop owns every axis the surface needs (EngagementAxes) this step.</summary>
@@ -682,13 +870,13 @@ namespace KRPC.Bridge.Model
     /// predicted to the replica's precision. dM_pred is the model's increment of the surfaces'
     /// torque over the step at the step's flow (deflection predicted from the command law, minus
     /// the model at the previous deflection), dM_real the realized torque minus the same model at
-    /// the previous deflection. A step counts on an axis only when its uncertainty U (the
+    /// the previous deflection. a step counts on an axis only when its uncertainty U (the
     /// replica's measured mismatch at the realized state, the float resolution of the deflections,
     /// and the turned-state jump of every surface whose step moves it inside the rotation band) is
     /// below IdentityTolerance x |dM_pred|: a weakly excited axis, or a step
     /// whose increment is a jump at Unity's threshold, adds no evidence. A GUARD, never an
     /// adaptation: B is not scaled by k. Reset to k = 1 with no evidence at every arming
-    /// (INTER-FLIGHT IDENTIFICATION FORBIDDEN). K = 1 without evidence is not a proof; the
+    /// (INTER-FLIGHT IDENTIFICATION FORBIDDEN). k = 1 without evidence is not a proof; the
     /// armed mode engages a surface only once every axis its column contributes to is Proven
     /// (ScaleEvidenceSteps counted steps, not tripped).
     /// </summary>

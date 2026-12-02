@@ -131,11 +131,22 @@ namespace KRPC.Bridge.Core
             new Layout (Mdl, "Control", "attitude_surfaces_roll_v1", MdlNs + "SurfaceKappaRoll", "Protocol", "Schema"),
             // the gimbals' authority per kN without thrust, the legs' geometry.
             new Layout (Ctl, "Control", "gimbal_authority_v1", CtlNs + "GimbalAuthorityRead", "Protocol", "Schema"),
+            // the mount check of the control surfaces (pure part in Model).
+            new Layout (Mdl, "Control", "mount_check_v1", MdlNs + "MountCheck", "Protocol", "Schema"),
+            // PlacementV1: the re-entry bench (pure part in Model).
+            new Layout (Mdl, "Control", "placement_v1", MdlNs + "Placement", "Protocol", "Schema"),
+            // the control authority per axis and per sense (B-1), the mass properties (B-5), pure parts in Model.
+            new Layout (Mdl, "Control", "authority_v1", MdlNs + "Authority", "Protocol", "Schema"),
+            new Layout (Mdl, "Control", "mass_properties_v1", MdlNs + "MassProperties", "Protocol", "Schema"),
             new Layout (Tel, "Telemetry", "legs_geometry_v1", TelNs + "LegsGeometry", "Protocol", "Schema"),
             // the main throttle at the physics step (option 512).
             new Layout (Mdl, "Control", "attitude_throttle_v1", MdlNs + "MainThrottle", "Protocol", "Schema"),
             // the reference ring (option 2048).
             new Layout (Mdl, "Control", "attitude_reference_ring_v1", MdlNs + "ReferenceRing", "Protocol", "Schema"),
+            // the gains of the AttitudeV1 law, read-only (pure part in Model).
+            new Layout (Mdl, "Control", "attitude_gains_v1", MdlNs + "AttitudeGainsLayout", "Protocol", "Schema"),
+            // NodeGuardV1, the watchdog of a node burn (pure part in Model).
+            new Layout (Mdl, "Control", "node_guard_state_v1", MdlNs + "NodeGuard", "Protocol", "Schema"),
         };
 
         /// <summary>The build stamp of one assembly. Empty strings when it has none.</summary>

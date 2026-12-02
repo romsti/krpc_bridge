@@ -1,9 +1,9 @@
 # KRPC.Bridge
 
-**kRPC services for FMRS, OCISLY and Trajectories.** Three Kerbal Space Program
-mods that have no scriptable interface at all, made drivable from Python. Version 2 also adds
-services of its own (flight control and telemetry, stock utilities, booster catch towers) and
-**needs kRPC 0.7.0**.
+**kRPC services for FMRS and OCISLY.** Two Kerbal Space Program mods that have no
+scriptable interface at all, made drivable from Python. Version 3 also adds services of its own
+(flight control and telemetry at the physics rate, stock utilities, booster catch towers) and
+**needs kRPC 0.8.0**.
 
 ```python
 import krpc
@@ -34,8 +34,9 @@ The cameras come back on their own.
 - **New here?** The [scripting guide](SCRIPTING.md) walks a complete booster recovery from
   arming to the recovery ledger, then the six things that go wrong.
 
-- **Looking for a member?** The [API reference](API.md) has every procedure (over 300 members in twelve services),
-  with units, return shapes and what each one raises. Use the search box.
+- **Looking for a member?** The [API reference](API.md) indexes one page per service: every
+  procedure with its units, return shape, layout and refusals, whether it writes in the game, its
+  born-closed flags and the tests that cover it. Use the search box.
 
 - **Writing a plugin?** [Architecture](ARCHITECTURE.md) explains the Core, the load order
   and why plugin isolation is a build-time property. Read it before adding one.
@@ -60,20 +61,18 @@ destroyed and rebuilt from a save file.
 reload silently drops every camera it was streaming, and nothing in the game brings them
 back.
 
-**Trajectories** has a real public API — a static class, `Trajectories.API` — which is
-exactly the shape kRPC cannot see. It holds the only atmospheric impact prediction in the
-game that integrates the stock drag cubes at the vessel's actual attitude, and stock kRPC
-has no impact prediction of any kind.
+Trajectories left the bridge in 3.0.0: kRPC 0.8 ships its own `Trajectories` service, under the
+same name.
 
-This mod reaches all three by reflection, resolved once at load, and reports member by
+This mod reaches both by reflection, resolved once at load, and reports member by
 member when something has moved. Each integration is a separate assembly and degrades on
 its own: a mod you do not have reports `available = False` with a diagnostic naming exactly
 what was looked for, and nothing else is affected.
 
 ## Install
 
-Requires **KSP 1.12.x** and **[kRPC](https://github.com/krpc/krpc) 0.7.0**. FMRS, OCISLY
-and Trajectories are each optional.
+Requires **KSP 1.12.x** and **[kRPC](https://github.com/krpc/krpc) 0.8.0** (KRPC.Bridge 2.x is
+the version for kRPC 0.7.0). FMRS and OCISLY are each optional.
 
 1. Download the [latest release](https://github.com/romsti/krpc_bridge/releases/latest) and
    unzip it so `GameData/KRPC.Bridge/` lands in your KSP `GameData/`. Keep each `.xml` next
@@ -88,7 +87,7 @@ and Trajectories are each optional.
    client library of its own.
 
     ```
-    pip install "krpc>=0.7,<0.8"
+    pip install "krpc>=0.8,<0.9"
     ```
 
 3. Start KSP, start the kRPC server, then from any REPL:
@@ -102,5 +101,11 @@ and Trajectories are each optional.
     [...]
     ```
 
-Verified against **FMRS Continued 1.2.9.6**, **Trajectories 2.4.5.4**, **kRPC 0.7.0**,
-**KSP 1.12.5**.
+    `available_plugins` lists the plugins whose target resolved, in the order they registered
+    (`src/Core/CoreService.cs:110`, `src/Core/ModRegistry.cs:125`). `Control` and `Telemetry`
+    drive or read the stock game and are always there, `Ident` whenever kRPC's `SpaceCenter` is
+    loaded; `FMRS` and `OCISLY` only when their mod is installed. `Stock`,
+    `Tower` and `TowerSite` never register: they need no other mod.
+
+Built and signature-scanned against **kRPC 0.8.0** on **KSP 1.12.5**; the services were verified
+in game against **FMRS Continued 1.2.9.6** with kRPC 0.7.0 (KRPC.Bridge 2.x).

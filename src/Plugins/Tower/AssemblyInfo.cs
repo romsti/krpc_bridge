@@ -11,5 +11,5 @@ using System.Reflection;
 
 [assembly: AssemblyTitle ("KRPC.Bridge.Tower")]
 [assembly: AssemblyDescription ("Ground-test tools for the booster catch tower: place a vessel at an exact pose and hold it still; the towers of a game from the Space Center (conn.tower_site).")]
-[assembly: AssemblyVersion ("2.1.0.0")]
-[assembly: AssemblyFileVersion ("2.1.0.0")]
+[assembly: AssemblyVersion ("3.0.0.0")]
+[assembly: AssemblyFileVersion ("3.0.0.0")]

@@ -25,6 +25,7 @@ namespace KRPC.Bridge.Control
         internal const string TranslationReasons = "attitude_translation.reasons";
         internal const string AllocationReasons = "attitude_allocation.reasons";
         internal const string AllocationFallbacks = "attitude_allocation.fallbacks";
+        internal const string NodeGuardRcsAxes = "node_guard_v1.rcs_axes";
 
         static bool declared;
 
@@ -41,6 +42,10 @@ namespace KRPC.Bridge.Control
                 DeclareReasons ();
                 DeclareAllocationReasons ();
                 DeclareAllocationFallbacks ();
+                // the translation axes NodeGuardV1 holds at 0 after a cut (rcs_axes_mask, rcs_hold_mask).
+                D (NodeGuardRcsAxes, NodeGuard.RcsForward, "forward", BitRegistry.KindOption, "kRPC Control.forward (ctrlState -Z)");
+                D (NodeGuardRcsAxes, NodeGuard.RcsRight, "right", BitRegistry.KindOption, "kRPC Control.right (ctrlState -X)");
+                D (NodeGuardRcsAxes, NodeGuard.RcsUp, "up", BitRegistry.KindOption, "kRPC Control.up (ctrlState Y)");
             } catch (Exception exc) {
                 BridgeLog.Error ("Control", "bit registry: " + exc.Message);
             }
@@ -124,11 +129,11 @@ namespace KRPC.Bridge.Control
             M (AttitudeWrite.MotifRollSurfaceGate, "roll_surface_gate", "option 1 only");
             M (AttitudeV1.MotifSurfacesEngaged, "surfaces_engaged", "attitude_surfaces_v1 mode 2 only");
             M (AttitudeV1.MotifSurfaceSanction, "surface_sanction", "attitude_surfaces_v1 only");
-            M (AttitudeWrite.MotifPitchYawContactHold, "pitch_yaw_contact_hold", "option 8 only (D181)");
-            M (AttitudeWrite.MotifPitchYawReferenceHeld, "pitch_yaw_reference_held", "option 16, write-mask bit 8 (D183)");
-            M (AttitudeWrite.MotifSurfacesHeldOut, "surfaces_held_out", "option 16, write-mask bit 4 (D183)");
-            M (AttitudeWrite.MotifGimbalsNotLeading, "gimbals_not_leading", "option 64, write-mask bit 16 (D189)");
-            M (AttitudeWrite.MotifGimbalsLeadLost, "gimbals_lead_lost", "option 64, write-mask bit 16 (D189)");
+            M (AttitudeWrite.MotifPitchYawContactHold, "pitch_yaw_contact_hold", "option 8 only");
+            M (AttitudeWrite.MotifPitchYawReferenceHeld, "pitch_yaw_reference_held", "option 16, write-mask bit 8");
+            M (AttitudeWrite.MotifSurfacesHeldOut, "surfaces_held_out", "option 16, write-mask bit 4");
+            M (AttitudeWrite.MotifGimbalsNotLeading, "gimbals_not_leading", "option 64, write-mask bit 16");
+            M (AttitudeWrite.MotifGimbalsLeadLost, "gimbals_lead_lost", "option 64, write-mask bit 16");
         }
 
         static void DeclareAttitudeCapabilities ()
@@ -153,68 +158,71 @@ namespace KRPC.Bridge.Control
             D (AttitudeCapabilities, AttitudeV1.CapSurfaceModel, "surface_model", k,
                 "attitude_surfaces_v1 mode 1 or 2 (mode 2 implies family_blocking)");
             D (AttitudeCapabilities, AttitudeV1.CapRcsInFlight, "rcs_in_flight", k,
-                "option 32 (D188): the RCS torque in flight taken off the allocation target this step");
+                "option 32: the RCS torque in flight taken off the allocation target this step");
             D (AttitudeCapabilities, AttitudeV1.CapGimbalTrimNull, "gimbal_trim_null", k,
-                "option 128 (D237 K2): a gimbal column without effect regularized toward neutral this step");
+                "option 128: a gimbal column without effect regularized toward neutral this step");
             D (AttitudeCapabilities, AttitudeV1.CapGimbalSpool, "gimbal_spool", k,
-                "option 128 (D237 K2): gimbal columns at the thrust of the spool's horizon this step");
+                "option 128: gimbal columns at the thrust of the spool's horizon this step");
             D (AttitudeCapabilities, AttitudeV1.CapTranslationFree, "translation_free", k,
-                "option 256 (D246): the free authority of the lateral force computed this step");
+                "option 256: the free authority of the lateral force computed this step");
             D (AttitudeCapabilities, AttitudeV1.CapMainThrottle, "main_throttle", k,
-                "option 512 (D252 K5): the main throttle decided this step, written at its fly-by-wire");
+                "option 512: the main throttle decided this step, written at its fly-by-wire");
             D (AttitudeCapabilities, AttitudeV1.CapRollTarget, "roll_target", k,
-                "option 1024 (D252 K6): the roll error of the reference's roll target in the frame this step (roll mode 1: " +
+                "option 1024: the roll error of the reference's roll target in the frame this step (roll mode 1: " +
                 "in the law; 2: the shadow, published only)");
             D (AttitudeCapabilities, AttitudeV1.CapReferenceRing, "reference_ring", k,
-                "option 2048 (D252 K7): the reference ring served a channel this step");
+                "option 2048: the reference ring served a channel this step");
             D (AttitudeCapabilities, AttitudeV1.CapEngineAllocation, "engine_allocation", k,
-                "option 4096 (D264): the engine-by-engine allocation solved in shadow this step");
+                "option 4096: the engine-by-engine allocation solved in shadow this step");
             D (AttitudeCapabilities, AttitudeV1.CapEngineAllocationWrite, "engine_allocation_write", k,
-                "option 8192 (D264 step 2): the engine-by-engine allocation wrote this step in place of the law's " +
+                "option 8192: the engine-by-engine allocation wrote this step in place of the law's " +
                 "allocation and the lateral-force layer");
             D (AttitudeCapabilities, AttitudeV1.CapRcsCombined, "rcs_combined", k,
-                "option 16384 (D267): the RCS nozzles modelled this step by ModuleRCS's combined rule (the in-flight torque " +
+                "option 16384: the RCS nozzles modelled this step by ModuleRCS's combined rule (the in-flight torque " +
                 "of option 32, the command the RCS answers)");
             D (AttitudeCapabilities, AttitudeV1.CapRcsRollHeld, "rcs_roll_held", k,
-                "option 16384 (D267): the law's roll held this step (written under the RCS dead zone), nearer what the law " +
+                "option 16384: the law's roll held this step (written under the RCS dead zone), nearer what the law " +
                 "expects");
             D (AttitudeCapabilities, AttitudeV1.CapRcsPitchYawHeld, "rcs_pitch_yaw_held", k,
-                "option 16384 (D267): the law's pitch/yaw held this step (written under the RCS dead zone), nearer what the law " +
+                "option 16384: the law's pitch/yaw held this step (written under the RCS dead zone), nearer what the law " +
                 "expects");
         }
 
         static void DeclareOptions ()
         {
             string k = BitRegistry.KindOption;
-            D (AttitudeOptions, AttitudeWrite.OptionFamilyBlocking, "family_blocking", k, "D124");
-            D (AttitudeOptions, AttitudeWrite.OptionEvidenceAging, "evidence_aging", k, "D125");
+            D (AttitudeOptions, AttitudeWrite.OptionFamilyBlocking, "family_blocking", k,
+                "per-family blocking: a model motif sanctions its column, surfaces held neutral while the loop writes pitch/yaw");
+            D (AttitudeOptions, AttitudeWrite.OptionEvidenceAging, "evidence_aging", k,
+                "the evidence of the measured share ages with time");
             D (AttitudeOptions, AttitudeWrite.OptionServeNotConverged, "serve_not_converged", k, "motif 15");
-            D (AttitudeOptions, AttitudeWrite.OptionContactHold, "contact_hold", k, "D181");
+            D (AttitudeOptions, AttitudeWrite.OptionContactHold, "contact_hold", k,
+                "the gimbals held at the measured contact");
             D (AttitudeOptions, AttitudeWrite.OptionCoastWrite, "coast_write", k,
-                "D183: write-mask bits 4 surfaces out of the law, 8 pitch/yaw holds its reference");
+                "write-mask bits 4 surfaces out of the law, 8 pitch/yaw holds its reference");
             D (AttitudeOptions, AttitudeWrite.OptionRcsInFlight, "rcs_in_flight", k,
-                "D188: the RCS torque already commanded, fired one render frame later, off the allocation target");
+                "the RCS torque already commanded, fired one render frame later, off the allocation target");
             D (AttitudeOptions, AttitudeWrite.OptionBoostbackWrite, "boostback_write", k,
-                "D189: write-mask bit 16, pitch/yaw only while the gimbals lead the ctrlState channel, latched once lost");
+                "write-mask bit 16, pitch/yaw only while the gimbals lead the ctrlState channel, latched once lost");
             D (AttitudeOptions, AttitudeWrite.OptionGimbalTrim, "gimbal_trim", k,
-                "D237 K2: gimbals without thrust to neutral, gimbal columns at the coming thrust, the spool's torque off the target");
+                "gimbals without thrust to neutral, gimbal columns at the coming thrust, the spool's torque off the target");
             D (AttitudeOptions, AttitudeWrite.OptionFreeAuthority, "free_authority", k,
-                "D246: the free authority of the lateral force (what the attitude leaves) in the translation return");
+                "the free authority of the lateral force (what the attitude leaves) in the translation return");
             D (AttitudeOptions, AttitudeWrite.OptionMainThrottle, "main_throttle", k,
-                "D252 K5: the main throttle decided at the physics step from the orders of attitude_throttle_v1");
+                "the main throttle decided at the physics step from the orders of attitude_throttle_v1");
             D (AttitudeOptions, AttitudeWrite.OptionRollTarget, "roll_target", k,
-                "D252 K6: roll mode 1 of attitude_reference_v3, the roof toward an up vector in the law");
+                "roll mode 1 of attitude_reference_v3, the roof toward an up vector in the law");
             D (AttitudeOptions, AttitudeWrite.OptionReferenceRing, "reference_ring", k,
-                "D252 K7: the reference ring of attitude_reference_ring_v1, dated samples served at the physics step");
+                "the reference ring of attitude_reference_ring_v1, dated samples served at the physics step");
             D (AttitudeOptions, AttitudeWrite.OptionEngineAllocation, "engine_allocation", k,
-                "D264: the engine-by-engine allocation in shadow (throttle of each engine, gimbals, RCS; force and torque " +
+                "the engine-by-engine allocation in shadow (throttle of each engine, gimbals, RCS; force and torque " +
                 "rows), published by attitude_allocation_v1 and attitude_allocation_frames_v1, no actuator written");
             D (AttitudeOptions, AttitudeWrite.OptionEngineAllocationWrite, "engine_allocation_write", k,
-                "D264 step 2 (implies 4096): the allocation WRITES the throttle of each engine, the gimbals and the " +
+                "step 2 of the engine-by-engine allocation (implies 4096): the allocation WRITES the throttle of each engine, the gimbals and the " +
                 "ctrlState in place of the law's allocation and the lateral-force layer while its solve is sound; " +
                 "otherwise they write, without a jump");
             D (AttitudeOptions, AttitudeWrite.OptionRcsCombined, "rcs_combined", k,
-                "D267: the RCS as ModuleRCS fires it (one rotation vector per module, dead zones, each nozzle bounded at 1): " +
+                "the RCS as ModuleRCS fires it (one rotation vector per module, dead zones, each nozzle bounded at 1): " +
                 "the in-flight torque of option 32 by that rule; the ctrlState command written is the one of the law's " +
                 "command, its pitch/yaw alone and its roll alone whose torque is nearest what the law expects (its own WLS " +
                 "metric)");

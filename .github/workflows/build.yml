@@ -4,9 +4,10 @@ name: build
 #
 # CAN: type-check every source file against build/stubs, run the pure tests (AttitudeV1's law
 #      and allocation, the FMRS dropped-stage table, the manifest, Core v2), compile the
-#      signature scanner, unit-test the build tools, and check that the documented RPCs and
-#      the declared ones still match. That catches typos, wrong overloads, missing usings, a
-#      broken law and a doc left behind, on every push, on every branch, for free.
+#      signature scanner, unit-test the build tools, check that the documented RPCs and
+#      the declared ones still match, and hold the ratchets (C# sizes, docs, List). That
+#      catches typos, wrong overloads, missing usings, a broken law and a doc left behind,
+#      on every push, on every branch, for free.
 #
 # CANNOT: validate kRPC service signatures, or build the real DLLs. That needs the real
 #      KRPC.Core.dll and the KSP managed assemblies, and neither may be redistributed - the
@@ -34,28 +35,28 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: 1/5 compile every source file against the stubs
+      - name: 1/6 compile every source file against the stubs
         run: dotnet build build/verify/Verify.csproj -v minimal --nologo
 
-      - name: 2/5 AttitudeV1 maths and reflection-cache tests
+      - name: 2/6 AttitudeV1 maths and reflection-cache tests
         run: dotnet run --project build/tests/AttitudeTests.csproj -c Release
 
-      - name: 2/5 FMRS dropped-stage table tests
+      - name: 2/6 FMRS dropped-stage table tests
         run: dotnet run --project build/tests/fmrs/FmrsTests.csproj -c Release
 
-      - name: 2/5 manifest tests (conn.bridge.manifest_v1)
+      - name: 2/6 manifest tests (conn.bridge.manifest_v1)
         run: dotnet run --project build/tests/manifest/ManifestTests.csproj -c Release
 
-      - name: 2/5 Core v2 tests (recorder, lease, clock, bits, frames)
+      - name: 2/6 Core v2 tests (recorder, lease, clock, bits, frames)
         run: dotnet run --project build/tests/core/CoreTests.csproj -c Release
 
-      - name: 2/5 Tower hinge lock at rest tests (hinge_lock_at_rest_v1)
+      - name: 2/6 Tower hinge lock at rest tests (hinge_lock_at_rest_v1)
         run: dotnet run --project build/tests/tower/TowerTests.csproj -c Release
 
-      - name: 2/5 ContactV1 latch tests (contact_v1, refactor lot 3)
+      - name: 2/6 ContactV1 latch tests (contact_v1, refactor lot 3)
         run: dotnet run --project build/tests/contact/ContactTests.csproj -c Release
 
-      - name: 2/5 staging lock tests (stage_in_frame_v2, staging_locks_v1)
+      - name: 2/6 staging lock tests (stage_in_frame_v2, staging_locks_v1)
         run: dotnet run --project build/tests/stock/StockTests.csproj -c Release
 
       - name: golden file written by the AttitudeV1 tests (informational)
@@ -64,13 +65,13 @@ jobs:
         # on Windows, where the DLLs are built.
         run: git diff --stat -- build/tests/golden || true
 
-      - name: 3/5 compile the signature scanner
+      - name: 3/6 compile the signature scanner
         # Not run - it needs a KSP install - but a scanner that does not compile is
         # a scanner nobody runs.
         run: dotnet build build/scan/Scan.csproj -v minimal --nologo
 
   tools:
-    name: build and deploy tools, docs
+    name: build tools, docs
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -79,8 +80,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: 4/5 unit tests of tools/build_stamp.py, tools/manifest.py, tools/package.py
+      - name: PyYAML (the tests read distribution/*.netkan, in YAML)
+        run: python -m pip install pyyaml
+
+      - name: 4/6 unit tests of tools/build_stamp.py, tools/manifest.py, tools/package.py
         run: python -m unittest discover -s tools -p "test_*.py" -v
 
-      - name: 5/5 every documented RPC exists, and every RPC is documented
+      - name: 5/6 every documented RPC exists, and every RPC is documented
         run: python tools/check_docs.py
+
+      - name: 6/6 ratchets (C# file and method sizes, kRPC docs, List not array)
+        run: python tools/check_ratchets.py

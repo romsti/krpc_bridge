@@ -112,6 +112,31 @@ namespace KRPC.Bridge.Ident
         }
 
         /// <summary>
+        /// KSP's persistentId for each of the given parts, as decimal strings, in the same
+        /// order as the parts were passed.
+        ///
+        /// The bridge's per-part tables (control.surface_model_v1, control.mount_check_v1,
+        /// control.gimbal_authority_v1) name a part by its persistentId; kRPC's Part exposes
+        /// none. One round trip maps a group of kRPC parts onto those rows. flightID stays the
+        /// identity kRPC's Part is built on (part_flight_ids); both are published by
+        /// mount_check_v1, so either joins.
+        /// </summary>
+        /// <param name="parts">The parts to identify. An empty list returns an empty list.</param>
+        [KRPCProcedure]
+        public static IList<string> PartPersistentIds (IList<SCPart> parts)
+        {
+            Require ();
+            // A List, not an array - see the trap in the class summary.
+            var output = new List<string> ();
+            if (parts == null)
+                return output;
+
+            for (int i = 0; i < parts.Count; i++)
+                output.Add (InternalOf (parts [i]).persistentId.ToString (Culture));
+            return output;
+        }
+
+        /// <summary>
         /// KSP's flightID for every part currently on the vessel, as decimal strings.
         ///
         /// Unordered on purpose: this is meant to be intersected with a set recorded
@@ -178,6 +203,11 @@ namespace KRPC.Bridge.Ident
 
         static string FlightIdOf (SCPart part)
         {
+            return InternalOf (part).flightID.ToString (Culture);
+        }
+
+        static global::Part InternalOf (SCPart part)
+        {
             if (part == null)
                 throw new ArgumentNullException (nameof (part));
 
@@ -189,7 +219,7 @@ namespace KRPC.Bridge.Ident
             if (internalPart == null)
                 throw new InvalidOperationException (
                     "KSP no longer has this part - its vessel was destroyed, recovered or unloaded.");
-            return internalPart.flightID.ToString (Culture);
+            return internalPart;
         }
 
         // Invariant culture, always. A uint formatted under a locale that groups digits

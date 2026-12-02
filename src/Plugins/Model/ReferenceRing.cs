@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace KRPC.Bridge.Model
 {
     // -----------------------------------------------------------------------------------
-    // K7 (option 2048 of AttitudeOptionsV1, born closed): the REFERENCE RING, a buffered
+    // Option 2048 of AttitudeOptionsV1, born closed: the REFERENCE RING, a buffered
     // reference trajectory. Pure maths (System only): compiled as is by build/tests
     // (ReferenceRingTests.cs), mirrored operation by operation by the autopilot
     // (the client) and checked against golden vectors

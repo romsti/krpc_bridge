@@ -77,7 +77,7 @@ namespace KRPC.Bridge.Core
         /// The availability field is "1" or "0".
         ///
         /// Call this first in any script. It is the difference between a clear
-        /// "Trajectories is not installed" and a NullReferenceException twenty minutes
+        /// "FMRS is not installed" and a NullReferenceException twenty minutes
         /// into a flight.
         /// </summary>
         [KRPCProperty]

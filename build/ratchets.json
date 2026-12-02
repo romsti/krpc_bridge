@@ -1,0 +1,16 @@
+{
+  "_comment": [
+    "Ratchets of tools/check_ratchets.py. Every number here may only go DOWN.",
+    "files / methods: the C# files of src/ over file_lines_ceiling lines and the methods over",
+    "method_lines_ceiling lines, each at its size: it may shrink, never grow, and when it shrinks",
+    "its line here shrinks in the same commit (python tools/check_ratchets.py --write).",
+    "undocumented_krpc, array_returns, layouts_outside_golden: named exceptions; the lists only shrink."
+  ],
+  "file_lines_ceiling": 1500,
+  "method_lines_ceiling": 200,
+  "files": {},
+  "methods": {},
+  "undocumented_krpc": [],
+  "array_returns": [],
+  "layouts_outside_golden": []
+}

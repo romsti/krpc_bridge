@@ -21,6 +21,11 @@ It also refuses to write a manifest that would lie:
   * a commit or a dirty state that changed between the stamp and now (the tree moved during the
     build).
 
+With --krpc-version (build.cmd passes the installed GameData/kRPC/kRPC.version of the KSP it compiled
+against) the manifest also says which kRPC the DLLs were built for, as MAJOR.MINOR ("krpc": "0.8"):
+an installer can refuse to put a build into an install that runs another kRPC (a DLL built against
+kRPC 0.8 does not load on 0.7, and the reverse).
+
 Deterministic: no time, sorted keys, LF line endings. Two builds of one commit give the same
 manifest.json, byte for byte.
 """
@@ -30,6 +35,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -100,8 +106,30 @@ def expected_sources(root=ROOT, package=BRIDGE):
     return expected
 
 
-def build(moddir, stamp, root=ROOT, package=BRIDGE):
-    """The manifest dict, and the list of problems that forbid writing it."""
+_VERSION_RECORD = re.compile(r'"VERSION"\s*:\s*\{([^}]*)\}')
+_FIELD = r'"%s"\s*:\s*(\d+)'
+
+
+def krpc_version(path):
+    """MAJOR.MINOR of the "VERSION" record of a kRPC.version file (KSP-AVC), or None when it cannot be read."""
+    try:
+        with io.open(path, encoding="utf-8-sig") as handle:
+            text = handle.read()
+    except OSError:
+        return None
+    record = _VERSION_RECORD.search(text)
+    if record is None:
+        return None
+    major = re.search(_FIELD % "MAJOR", record.group(1))
+    minor = re.search(_FIELD % "MINOR", record.group(1))
+    if major is None or minor is None:
+        return None
+    return "%d.%d" % (int(major.group(1)), int(minor.group(1)))
+
+
+def build(moddir, stamp, root=ROOT, package=BRIDGE, krpc=None):
+    """The manifest dict, and the list of problems that forbid writing it. `krpc`: the MAJOR.MINOR of the kRPC
+    the DLLs were compiled against, written as "krpc" when given."""
     problems = []
     expected = expected_sources(root, package)
     files = list_files(moddir)
@@ -151,6 +179,8 @@ def build(moddir, stamp, root=ROOT, package=BRIDGE):
         "deliverable": deliverable,
         "files": entries,
     }
+    if krpc:
+        manifest["krpc"] = krpc
     return manifest, problems
 
 
@@ -166,7 +196,15 @@ def main(argv):
                         help="the mod folder of GameData this manifest describes (default: %s)" % BRIDGE)
     parser.add_argument("--dist", default=None,
                         help="the package's folder in dist (default: dist/GameData/<package>)")
+    parser.add_argument("--krpc-version", default=None,
+                        help="the kRPC.version of the kRPC the DLLs were compiled against (GameData/kRPC/kRPC.version)")
     args = parser.parse_args(argv)
+    krpc = None
+    if args.krpc_version:
+        krpc = krpc_version(args.krpc_version)
+        if krpc is None:
+            print("  cannot read the kRPC version in %s" % args.krpc_version)
+            return 1
     if args.dist is None:
         args.dist = os.path.join(ROOT, "dist", "GameData", args.package)
 
@@ -184,7 +222,7 @@ def main(argv):
                  now["git_sha"], " dirty" if now["git_dirty"] else ""))
         return 1
 
-    manifest, problems = build(args.dist, stamp, package=args.package)
+    manifest, problems = build(args.dist, stamp, package=args.package, krpc=krpc)
     if problems:
         print("  %d problem(s), manifest NOT written:" % len(problems))
         for problem in problems:
@@ -194,8 +232,8 @@ def main(argv):
     path = os.path.join(args.dist, MANIFEST_NAME)
     with io.open(path, "wb") as handle:
         handle.write(render(manifest))
-    print("  wrote %s: %d files, commit %s, %s"
-          % (os.path.relpath(path, ROOT), len(manifest["files"]), manifest["git_sha"],
+    print("  wrote %s: %d files, commit %s, kRPC %s, %s"
+          % (os.path.relpath(path, ROOT), len(manifest["files"]), manifest["git_sha"], krpc or "?",
              "deliverable" if manifest["deliverable"] else "NOT deliverable (dirty tree)"))
     return 0
 

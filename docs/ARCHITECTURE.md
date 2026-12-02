@@ -3,8 +3,8 @@
 Read this before adding a plugin, before changing the project layout, or before putting a
 build into a game.
 
-It describes the mod as it is (October 2026): a Core, nine plugins built and scanned
-together, ten DLLs that all say which commit they come from, and a manifest that gives the sha256 of
+It describes the mod as it is (December 2026, 3.0.0): a Core, eight plugins built and scanned
+together, nine DLLs that all say which commit they come from, and a manifest that gives the sha256 of
 every file shipped. Since refactor R1 the Core also carries what every plugin
 needs (Core v2: a game clock, a vessel registry, one lease, one frame recorder, the bit and
 layout registries, frames and units, typed errors). Since refactor R3 what flies and what observes are separate DLLs: the old
@@ -108,15 +108,15 @@ GameData/KRPC.Bridge/
     ├── KRPC.Bridge.Fmrs.dll         + .xml   service FMRS        (FMRS Continued)
     ├── KRPC.Bridge.Ident.dll        + .xml   service Ident       (stock identifiers)
     ├── KRPC.Bridge.Ocisly.dll       + .xml   service OCISLY      (OfCourseIStillLoveYou)
-    ├── KRPC.Bridge.Stock.dll        + .xml   service Stock       (stock utilities, no Core)
-    └── KRPC.Bridge.Trajectories.dll + .xml   service Trajectories (Trajectories)
+    └── KRPC.Bridge.Stock.dll        + .xml   service Stock       (stock utilities, no Core)
 ```
 
 The `.xml` must accompany **each** DLL in its own folder — kRPC looks for a file of the same
 name next to the assembly. A single `.xml` at the root would document the Core only.
 
-The release zip ships all of it; `Template` is never built. There is no MechJeb plugin any
-more (2.1.0).
+The release zip ships all of it, and `Template` is never built. There is no MechJeb plugin any
+more (2.1.0): nothing called it. There is no Trajectories plugin any more (3.0.0): kRPC 0.8 ships its
+own `Trajectories` service, and a service declared by two classes is a scan error in 0.8.
 
 The booster catch tower is a second package, with a zip of its own, and the bridge holds nothing
 of it. Until 2.0.0 the tower's parts (`Patches/`, `Crafts/`) and its plugin travelled inside
@@ -134,7 +134,8 @@ GameData/TowerCatch/
 │                                             Pads, HullCamera VDS and the two DLC (Breaking Ground,
 │                                             Making History); text only, no model, no texture
 ├── Crafts/
-│   └── Tour Catch v5.craft                <- the tower tower_spawn_v1 puts on the ground
+│   ├── Tour Catch v5.craft                <- the tower tower_spawn_v1 puts on the ground
+│   └── Tour Catch G.craft                 <- the tower of the 7.5 m core (1.2.0: its own TG_Tower*G arm parts)
 └── Plugins/
     └── KRPC.Bridge.Tower.dll + .xml       services Tower, TowerSite (no compile reference to the Core,
                                               a KSPAssemblyDependency on it)
@@ -143,7 +144,11 @@ GameData/TowerCatch/
 It needs ModuleManager, Modular Launch Pads, HullCamera VDS Continued, kRPC, KRPC.Bridge 2.1.0 or later
 and the two paid DLC (which CKAN cannot install, only detect; `distribution/TowerCatch.netkan` declares
 them as `MakingHistory-DLC` and `BreakingGround-DLC`). The part names (`TG.*`) did not change: a tower
-already in a save loads as before. Its text files are `distribution/TowerCatch/`, which `build.cmd` copies
+already in a save loads as before. TowerCatch 1.2.0 (`distribution/TowerCatch/TowerCatch.version`) adds four parts
+used by the Tour Catch G craft only, copies of the original parts at `breakingForce` / `breakingTorque` 1000:
+`TG_TowerHingeG`, `TG_TowerArmG`, `TG_TowerTrussG`, `TG_TowerRailG` (`Patches/TowerCatch.cfg:481`, `:497`, `:516`,
+`:559`); no DLL changed with them, and no service names them (see the
+[tower sites page](services/tower_site.md)). Its text files are `distribution/TowerCatch/`, which `build.cmd` copies
 to `dist/GameData/TowerCatch` as they are; the plugin is built into the same folder (`DistTowerRoot` in
 `Directory.Build.props`).
 
@@ -161,19 +166,21 @@ searched in the game's `Ships/VAB` and `Ships/SPH`, then `GameData/TowerCatch/Cr
 ```
 Directory.Build.props        TFM, KSP paths, doc file, Deterministic.  Once, for every project.
 Directory.Build.targets      KSP references, the build stamp, deploy of one project.
-KRPC.Bridge.sln              Core + the nine plugins
+KRPC.Bridge.sln              Core + the eight plugins
 build.cmd                    tests, stamp, build, signature scan, manifests (Windows)
 src/
   Core/                      KRPC.Bridge.Core.dll
   Plugins/
-    Model/  Control/  Telemetry/  Fmrs/  Ident/  Ocisly/  Stock/  Tower/  Trajectories/
+    Model/  Control/  Telemetry/  Fmrs/  Ident/  Ocisly/  Stock/  Tower/
     Template/                copy this to start a plugin (never built)
 build/
   stubs/Stubs.cs             stand-ins so sources type-check with no KSP
   verify/                    compiles every Core-dependent source against the stubs
   scan/                      kRPC's own signature scanner + the manifest check, on the real DLLs
-  tests/                     pure tests without KSP: AttitudeV1 (golden file), fmrs/, manifest/,
-                             core/ (Core v2, event log V2), tower/, contact/ (ContactV1's latch)
+  tests/                     pure tests without KSP: AttitudeV1 (golden file; also PlacementV1 and
+                             NodeGuardV1's pure halves), fmrs/, manifest/, core/ (Core v2, event log V2),
+                             tower/, contact/ (ContactV1's latch), stock/ (staging locks)
+  replay/layouts_golden.txt  the append-only record of every published layout (tools/check_ratchets.py)
 distribution/
   KRPC.Bridge.netkan, .version        the bridge's CKAN record and KSP-AVC file
   TowerCatch.netkan                   the tower package's CKAN record (dependencies: see above)
@@ -182,7 +189,8 @@ distribution/
 tools/
   build_stamp.py             the commit, clean or dirty, compiled into every DLL
   manifest.py                writes dist/.../manifest.json, once for each package
-  check_docs.py              docs/API.md against the C#, signature types, XML docs, versions
+  check_docs.py              docs/services/ against the C#, signature types, XML docs, versions
+  check_ratchets.py          ratchets: C# file and method sizes, kRPC docs, List not array, layouts
   package.py                 the two release zips (KRPC.Bridge-x.y.z.zip, TowerCatch-x.y.z.zip)
   find_ksp.py                finds a KSP install
 python/check_bridge.py       smoke test against a running game
@@ -286,8 +294,8 @@ counters they always published (renumbering them would change their bytes): `cor
 the clock, with their old increments, and the clock records the master tick of each increment.
 `clock_v1()` is that alias table. A new contract counts in master ticks. Since refactor R3 every
 frame ring appends the master tick of its capture step (`GameClock.StepTick`) in a last section
-`clock`, each touched layout one schema higher, the old fields unchanged (`docs/API.md`, « One
-tick in every frame »).
+`clock`, each touched layout one schema higher, the old fields unchanged ([Conventions, « One
+tick in every frame »](services/conventions.md#one-tick-in-every-frame-refactor-r3)).
 
 **One vessel registry.** `VesselRegistry` keys vessels by persistentId (active, loaded, packed,
 a generation moved by the topology GameEvents) and owns the topology fingerprint the Control and
@@ -341,21 +349,23 @@ Two families: **wrappers** of third-party mods, reached by reflection so a missi
 degrades to `available = False`; and **our own flight services**, which drive or observe
 the stock game for a flight-control client.
 
+RPCs counts the procedures and properties each service declares (`[KRPCProcedure]`, `[KRPCProperty]`), the number
+`tools/check_docs.py` catalogues. The Core's two services, `Bridge` and `Discovery`, have 29 and 6.
+
 | DLL | Service (scene) | RPCs | Core | Hooks | Role |
 |---|---|---|---|---|---|
 | Model | none | 0 | no (System only) | none | the pure model: law and allocation, write rules, lateral force, gimbal pivots, effector registry (below) |
-| Control | `Control` (Flight) | 37 | yes | `ControlAddon` (Instantly, registration), `ControlWatcher` (Flight, `FixedUpdate` = the actuator pump, `OnDestroy`), AttitudeV1 on `TimingManager` Earlyish + `OnFlyByWire` | what flies: leases, protocol v2, per-vessel authority, AttitudeV1 and its lateral force (below) |
-| Telemetry | `Telemetry` (Flight) | 26 | yes (and Control) | `TelemetryAddon` (Instantly, registration and the pump's observer); no `FixedUpdate` of its own | what observes: V3, DynamicsExtV1, tracked vessels, AeroActuatorV1, aero wrench batch, samples, contact by leg (below) |
+| Control | `Control` (Flight) | 59 | yes | `ControlAddon` (Instantly, registration), `ControlWatcher` (Flight, `FixedUpdate` = the actuator pump, `OnDestroy`), AttitudeV1 on `TimingManager` Earlyish + `OnFlyByWire` | what flies: leases, protocol v2, per-vessel authority, AttitudeV1 and its lateral force, the node-burn watchdog NodeGuardV1, PlacementV1, the vehicle-model reads (below) |
+| Telemetry | `Telemetry` (Flight) | 27 | yes (and Control) | `TelemetryAddon` (Instantly, registration and the pump's observer); no `FixedUpdate` of its own | what observes: V3, DynamicsExtV1, tracked vessels, AeroActuatorV1, aero wrench batch, samples, contact by leg (below) |
 | Fmrs | `FMRS` (All) | 36 | yes (ModRegistry, EventBus) | `FmrsWatcher` (every 5 ticks), `DroppedStagesWatch` (bounded watch after a separation) | FMRS Continued: dropped stages, jumps, recovery ledger, the dropped-stage table |
-| Ident | `Ident` (Flight) | 6 | yes | registration only | part `flightID`, vessel `persistentId` and `Guid` that kRPC holds but does not publish |
+| Ident | `Ident` (Flight) | 7 | yes | registration only | part `flightID`, vessel `persistentId` and `Guid` that kRPC holds but does not publish |
 | Ocisly | `OCISLY` (All) | 16 | yes (Hud, EventBus) | `AutoRestoreAddon` | camera streams across a scene reload |
-| Trajectories | `Trajectories` (Flight) | 28 | yes (MainThread) | `TrajectoriesHeadless` | impact prediction, target, descent profile |
-| Stock | `Stock` (Flight) | 15 | **no** | `FrameStaging` (Flight, `Update`) | stock utilities: delta-v simulation and stage table, staging from the frame loop, clamp-free aero force, landing-leg deployment; every procedure that takes a vessel also by persistentId (`_v2`) |
-| Tower (ships in `GameData/TowerCatch`) | `Tower` (Flight), `TowerSite` (Space Center, Flight, Tracking Station) | 14 + 13 | **no** (loads after it) | `TowerLayouts` (Instantly, Awake only: its layouts into the Core's registry, by reflection), `TowerAddon` (`FixedUpdate`: hold of `place_v1`, hinge locks at rest, tower bubbles), `TowerAnchor` (`FixedUpdate` + floating-origin shift) | catch tower: ground anchor of every `TG.TowerBase` vessel (always on), exhaust damage switch, place/hold, hinge and joint probes, hinge lock at rest; the towers of a game from the Space Center: list, state, spawn from a craft, remove, fly to; in flight, a tower's bubble, loaded first and unpacked once loaded (`TowerSite`) |
+| Stock | `Stock` (Flight) | 21 | **no** | `FrameStaging` (Flight, `Update`) | stock utilities: delta-v simulation and stage table, staging from the frame loop, clamp-free aero force, landing-leg deployment; every procedure that takes a vessel also by persistentId (`_v2`) |
+| Tower (ships in `GameData/TowerCatch`) | `Tower` (Flight), `TowerSite` (Space Center, Flight, Tracking Station) | 14 + 18 | **no** (loads after it) | `TowerLayouts` (Instantly, Awake only: its layouts into the Core's registry, by reflection), `TowerAddon` (`FixedUpdate`: hold of `place_v1`, hinge locks at rest, tower bubbles), `TowerAnchor` (`FixedUpdate` + floating-origin shift) | catch tower: ground anchor of every `TG.TowerBase` vessel (always on), exhaust damage switch, place/hold, hinge and joint probes, hinge lock at rest; the towers of a game from the Space Center: list, state, spawn from a craft, remove, fly to; in flight, a tower's bubble, loaded first and unpacked once loaded (`TowerSite`) |
 
 ### Model, Control, Telemetry (the old Actuators, refactor R3)
 
-About 15 800 lines, more than half of the mod, in three DLLs since refactor R3 (lot 2, line 2.3),
+About 33 000 lines, two thirds of the mod's 50 000 lines of C#, in three DLLs since refactor R3 (lot 2, line 2.3),
 so that **what observes never redeploys what flies**:
 
 ```
@@ -385,7 +395,8 @@ and attitude ticks `ClockCounter`s of the game clock, the topology fingerprint t
 layouts are declared into the bit registry (`ControlBits.cs`, `TelemetryBits.cs`) and their
 descriptors into the layout registry (`ControlLayouts.cs`, `TelemetryLayouts.cs`), each by the
 DLL that owns them. The old wire names stay on the client side: a client written for both generations maps
-`Actuators` to `Control` + `Telemetry` and `StockDeltaV` to `Stock`, procedure names unchanged (`docs/API.md`, « Service names »).
+`Actuators` to `Control` + `Telemetry` and `StockDeltaV` to `Stock`, procedure names unchanged
+([Conventions, « Service names »](services/conventions.md#service-names-refactor-r3)).
 
 | Part | DLL | Files | What it does | Runs |
 |---|---|---|---|---|
@@ -399,18 +410,21 @@ DLL that owns them. The old wire names stay on the client side: a client written
 | Aero wrench batch | Telemetry | `AeroWrenchBatch.cs` | many simulated aerodynamic wrenches in one call | on call only |
 | Reflection cache (QW6) | Telemetry | `ReflectionCache.cs` | compiled readers of private KSP fields, checked against the legacy readers by `dynamics_reflection_check_v1` | used by DynamicsV3 |
 | ContactV1 (lot 3) | Telemetry | `ContactWatch.cs`, `ContactLatch.cs` (PURE), `ContactService.cs` | per vessel (the active one, and any other one `contact_v1` names, for 3000 master ticks after the call): the master tick of the first contact of each leg and of the vessel, all legs, `Vessel.Landed`, the LANDED situation, collisions, bounces; transitions also on the event bus V2 | every tick, in the pump after the V3 capture (the observer catches its exceptions) |
-| AttitudeV1 | Control | `AttitudeV1*.cs`, `AttitudeService.cs`, `AttitudeGeometry.cs` (also the shared RCS and cross-product helpers V3 and Ext use) | the attitude loop at the physics rate: measures the rotational state and realized torques, builds the effectiveness columns, runs the law, writes the channels it is armed for | only once armed |
+| AttitudeV1 | Control | `AttitudeV1*.cs` (one tick, `TickEntry` and its sections, in `AttitudeV1Tick.cs`), `AttitudeService.cs`, `AttitudeGeometry.cs` (also the shared RCS and cross-product helpers V3 and Ext use), `AttitudeProbe.cs` (the order probe of `attitude_order_probe_v1`) | the attitude loop at the physics rate: measures the rotational state and realized torques, builds the effectiveness columns, runs the law, writes the channels it is armed for | only once armed |
 | Law and allocation | Model | `AttitudeMath.cs` (PURE) | square-root reference + pseudo-control hedging, torque-form INDI, bounded WLS allocation | — |
 | Write rules | Model | `AttitudeWrite.cs` (PURE) | blocking and informational motifs, per-axis guards, roll command, fly-by-wire chain check, options of an arming | — |
-| Lateral force | Model, Control | `AttitudeTranslation.cs` (PURE), `AttitudeV1Translation.cs` | differential thrust, common gimbal deflection, computed levers, honest translation with an aging evidence of the measured share | only when asked |
+| Lateral force | Model, Control | `AttitudeTranslation.cs`, `JointTranslation.cs` (PURE), `AttitudeV1Translation.cs`, `AttitudeV1TranslationLayer.cs` | differential thrust, common gimbal deflection, computed levers, honest translation with an aging evidence of the measured share | only when asked |
 | Multi-pivot gimbals | Model | `GimbalPivots.cs` (PURE) | per-pivot mapping of gimbal modules with several non-parallel pivots | only in mode 1/2 |
 | Families (lot 1) | Control | `AttitudeV1Families.cs` | per-family blocking: model motifs sanction the column, control surfaces held neutral (`deflectionDirection`, never persisted) while the loop writes pitch/yaw | only with option bit 1 |
-| SurfaceModelV1 (lot 3, 3.1) | Model, Control | `SurfaceModel.cs` (PURE), `AttitudeV1Surfaces.cs` | the exact replica of each stock control surface (command law, actuator, `GetLiftVector`/`GetDragVector`), captured at `BetterLateThanNever` against the module's own values (identity, which step it answers, realized torque, exact column and gain, mono-flight scale guard that counts only the steps predicted to the replica's precision, a surface moving in Unity's rotation band excluded); armed, a surface is engaged only once every body axis its column contributes to is proven by that guard in the arming, and only while the loop OWNS every axis its column and its command reach (written by its own fly-by-wire link at the previous step, still permitted: an earlier change), and the engaged surfaces' sub-columns join the ctrlState columns, their torque M and their free slewing torque the allocation target; the law's torque filter moved at each engagement change, so the target takes no step (`surface_model_v1`) | only with `attitude_surfaces_v1` mode 1 or 2 |
-| Physical slope κ | Model, Control | `SurfaceKappa.cs` (PURE), `AttitudeV1Surfaces.cs` | per body axis, the regression of the measured I Δω̇ plus the gyroscopic increment Δ(ω × I ω) minus the engines', RCS' and wheels' realized increments on the surfaces' deflection-driven torque increment (law's unit) and the rest of the vessel's aerodynamic increment (read as kRPC's `Flight.aerodynamic_torque`), through the law's H(z); batches of the filter's memory, jackknife standard error, Student at 1e-3; proven inside the proof band [0.707, 1.414], out of tolerance (sticky) outside it on the jackknife's own degrees of freedom; armed, an engagement condition (`surface_kappa_v1`, schema 4); with the mode flag 16, a step counts on an axis only while the surfaces carry 2/3 of the realized excited increment (the leak gate, \|β\| ≤ 1/2); with the mode flag 32, the measured side on the physical inertia (`Vessel.MOI` plus the parallel-axis terms its stock sum leaves out at the parts' `CoMOffset`, published per axis) | only with `attitude_surfaces_v1` mode ORed with 8 (16: the leak gate; 32: the physical inertia) |
-| Roll excitation of κ | Model, Control | `SurfaceKappaRoll.cs` (PURE), `AttitudeV1Surfaces.cs` | in the coast window the client opens, a square wave added to the AutoPilot's `ctrlState.roll` by the loop's fly-by-wire link while roll is unproven: amplitude from the information missing for the proof band, spread over N_h batches (Student within the √2 gain margin), bounded by the surfaces' one-step travel; only while the surfaces carry two thirds of the excited roll torque (leak ratio ≤ 1/2: the collinear bias of inertia and wheel/RCS errors bounded); stops at the proof, an out of tolerance, the window's end (`attitude_surfaces_roll_v1`) | only with `attitude_surfaces_roll_v1` (window), shadow mode 13 |
+| SurfaceModelV1 (lot 3, 3.1) | Model, Control | `SurfaceModel.cs` (PURE), `AttitudeV1Surfaces.cs`, `AttitudeV1SurfacesCapture.cs` | the exact replica of each stock control surface (command law, actuator, `GetLiftVector`/`GetDragVector`), captured at `BetterLateThanNever` against the module's own values (identity, which step it answers, realized torque, exact column and gain, mono-flight scale guard that counts only the steps predicted to the replica's precision, a surface moving in Unity's rotation band excluded); armed, a surface is engaged only once every body axis its column contributes to is proven by that guard in the arming, and only while the loop OWNS every axis its column and its command reach (written by its own fly-by-wire link at the previous step, still permitted), and the engaged surfaces' sub-columns join the ctrlState columns, their torque M and their free slewing torque the allocation target; the law's torque filter moved at each engagement change, so the target takes no step (`surface_model_v1`) | only with `attitude_surfaces_v1` mode 1 or 2 |
+| Physical slope κ | Model, Control | `SurfaceKappa.cs` (PURE), `AttitudeV1SurfacesKappa.cs` | per body axis, the regression of the measured I Δω̇ plus the gyroscopic increment Δ(ω × I ω) minus the engines', RCS' and wheels' realized increments on the surfaces' deflection-driven torque increment (law's unit) and the rest of the vessel's aerodynamic increment (read as kRPC's `Flight.aerodynamic_torque`), through the law's H(z); batches of the filter's memory, jackknife standard error, Student at 1e-3; proven inside the proof band [0.707, 1.414], out of tolerance (sticky) outside it on the jackknife's own degrees of freedom; armed, an engagement condition (`surface_kappa_v1`, schema 4); with the mode flag 16, a step counts on an axis only while the surfaces carry 2/3 of the realized excited increment (the leak gate, \|β\| ≤ 1/2); with the mode flag 32, the measured side on the physical inertia (`Vessel.MOI` plus the parallel-axis terms its stock sum leaves out at the parts' `CoMOffset`, published per axis) | only with `attitude_surfaces_v1` mode ORed with 8 (16: the leak gate; 32: the physical inertia) |
+| Roll excitation of κ | Model, Control | `SurfaceKappaRoll.cs` (PURE), `AttitudeV1SurfacesKappa.cs` | in the coast window the client opens, a square wave added to the AutoPilot's `ctrlState.roll` by the loop's fly-by-wire link while roll is unproven: amplitude from the information missing for the proof band, spread over N_h batches (Student within the √2 gain margin), bounded by the surfaces' one-step travel; only while the surfaces carry two thirds of the excited roll torque (leak ratio ≤ 1/2: the collinear bias of inertia and wheel/RCS errors bounded); stops at the proof, an out of tolerance, the window's end (`attitude_surfaces_roll_v1`) | only with `attitude_surfaces_roll_v1` (window), shadow mode 13 |
 | Engine allocation (step 1) | Model, Control | `EngineAllocation.cs` (PURE), `AttitudeV1Allocation.cs` | IN SHADOW: one allocation of every actuator (the throttle of each engine, the gimbal axes, the ctrlState rotation and X/Y) on the force and torque rows, strict priorities (D's axial force, pitch/yaw, the live lateral demand, roll), the realized change of each actuator at a common horizon (its stock Lerp), a joint solve then a cascade of box least squares through a 6 x 6 Woodbury system; publishes the commands, residuals and the lateral authority, writes nothing (`attitude_allocation_v1`, `attitude_allocation_frames_v1`) | only with option 4096 |
 | Engine allocation writing (step 2) | Model, Control | `EngineAllocation.cs` (`AllocationWriteRule`, `SolveDeadZone`: PURE), `AttitudeV1Allocation.cs` | WRITES in place of the law's allocation and the lateral-force layer on every step the pitch/yaw channel writes and its solve is sound: gimbals leased at Earlyish, the throttle of every engine (independent, under the loop's lease) and ctrlState X / Y at the fly-by-wire, the ctrlState rotation through the law's path; the RCS dead zone in the command; the free authority along the live demand for the PF; a fallback (not solved, not converged, saturated, stale, lease, gimbal missing, exception) hands the step to the law and the layer from the realized state, its own throttle offsets and X / Y decaying at exp(-1/H) a step, the hand taken back after ceil(H) sound solves | only with option 8192 |
 | RCS as ModuleRCS fires it | Model, Control | `RcsCombined.cs` (PURE), `AttitudeV1RcsCombined.cs` | the nozzles of every RCS module on ONE rotation vector (Update per component, FixedUpdate per nozzle, CalculateThrust threshold, fullThrust): option 32's in-flight torque by that rule; at the roll's write the ctrlState command the RCS answers (the law's, its roll held or its pitch/yaw held, nearest its INDI's expectation in its own WLS metric, a part's waiting counted), the part held written just under the RCS dead zone; the law untouched | only with option 16384 |
+| NodeGuardV1 | Model, Control | `NodeGuard.cs` (PURE), `NodeGuardV1.cs` | the watchdog of a node burn: integrates the measured delta-v along the contract's direction at every physics step and cuts (held engines' throttles, main throttle, queued v2 frame, RCS translation axes) on the first of C1-C6 ([page](services/node_guard_v1.md); procedures `NodeGuardV1.cs:24-62`) | only once armed (`arm_node_guard_v1`) |
+| PlacementV1 (another body too) | Model, Control | `Placement.cs` (PURE), `PlacementV1.cs`, `PlacementService.cs` | puts the active vessel on a surface-relative state or on orbital elements through KSP's `FlightGlobals.SetShipOrbit`, around its main body or a body named by the caller ([page](services/placement_v1.md); procedures `PlacementService.cs:21-90`) | on call; moves the vessel only with `mode` bit 1, changes its body only with bit 4 |
+| Vehicle-model reads | Model, Control | `Authority.cs`, `MassProperties.cs`, `GimbalAuthority.cs`, `MountCheck.cs` (PURE), `AuthorityRead.cs`, `MassPropertiesRead.cs`, `GimbalAuthorityRead.cs`, `AttitudeV1MountCheck.cs` | read-only: authority per axis and sense (`authority_v1`, `VehicleModelService.cs:35`), mass properties (`mass_properties_v1`, `:53`), gimbal authority per kN (`gimbal_authority_v1`, `AttitudeService.cs:584`), the mount check of the control surfaces (`mount_check_v1`, `AttitudeService.cs:608`) | on call; write nothing |
 | Effector registry (R1) | Model, Control | `EffectorRegistry.cs` (PURE), `AttitudeV1Effectors.cs` | a model status per allocation column (exact, measured, approximate, unmodeled), a family sanctioned only on its own columns (a ctrlState axis frozen only for what is unmodeled on it; RCS precision mode scaled, exact), the authority of each family computed every step (`attitude_effectors_read_v1`); implies option 1's mechanics | only with `attitude_effectors_v1` mode 1 |
 
 Born closed: AttitudeV1 does nothing until `attitude_arm_v1/v2`; every option, translation
@@ -549,7 +563,7 @@ Given fact 3, all robustness has to happen before deployment.
 **1. Run kRPC's own scanner at build time.** `build/scan` loads the built DLLs and calls
 `KRPC.Service.Scanner.Scanner.GetServices(errors)` — the same validation the server
 performs, in about a second. Passing the error list makes it collect every bad signature
-instead of throwing on the first. `build.cmd` runs it on all ten DLLs and refuses to go on
+instead of throwing on the first. `build.cmd` runs it on all nine DLLs and refuses to go on
 if one is missing from `dist/` (which it empties first: a DLL renamed away must not linger).
 
 **2. Type-check every source file against the stubs.** `build/verify` uses a glob, not a
@@ -572,8 +586,8 @@ array.
    Identifiers must match `^[A-Z][A-Za-z0-9]*$`. Leave `Id` unset on `[KRPCService]`.
 
 **4. `check_docs.py`** catches the cheap subset in CI: illegal types in signatures, XML doc
-comments that would not parse, a member missing from `docs/API.md` or documented but gone,
-and version numbers that disagree.
+comments that would not parse, a member missing from the service pages (`docs/services/`) or
+documented but gone, and version numbers that disagree.
 
 ### XML documentation is part of the signature surface
 
@@ -633,7 +647,8 @@ DynamicsExtV1 rows (born closed), the per-call RPC returns (`List<double>`, the 
 3. `dotnet sln KRPC.Bridge.sln add src\Plugins\<Name>\KRPC.Bridge.<Name>.csproj`
 4. Add the DLL to the list in `build.cmd` (step 4) and to `EXPECTED` in `tools/package.py`
    (which `tools/manifest.py` also reads).
-5. Document every member in `docs/API.md`; give each versioned layout a row in
+5. Document every member in its service page under `docs/services/` (a new service gets a page with
+   its card, a row in the index `docs/API.md` and a line in the mkdocs nav); give each versioned layout a row in
    `BridgeManifest.Known`, declare its descriptor into `LayoutRegistry` (checked against the
    constants that size it) and its masks into `BitRegistry`, at load. Use the Core v2 types
    (`Lease`, `Recorder`, `GameClock`, `VesselRegistry`) rather than a copy, SI units, and
@@ -657,7 +672,8 @@ Recorded so that nobody mistakes them for design:
   redeploys both. Some duplications were left because merging them would change bytes: the
   gimbal and RCS effectiveness columns of AttitudeV1 against the V3 rows, the engine torque of
   AttitudeV1 against V3's realized wrench, and the aero of `AeroWrenchBatch` against
-  `conn.stock.aero_force_v1` (different frames and inputs; `docs/API.md` says which to use).
+  `conn.stock.aero_force_v1` (different frames and inputs: see the [Telemetry](services/telemetry.md) and
+  [Stock](services/stock.md) pages).
 - The frames carry the master tick (refactor R3) next to their three old tick counters (pump,
   attitude, fixedTime), which keep their values: renumbering them would change their bytes.
 - The topology fingerprint is walked once per vessel per window, so twice per step when a
@@ -666,10 +682,9 @@ Recorded so that nobody mistakes them for design:
 - Every lease still expires on the wall clock only; the physics-step budget of `Lease` is
   unused until a contract asks for it.
 - Vessel identity: every service now accepts a `persistentId` where it means a vessel
-  (refactor R3: Control v2, Stock and Tower `_v2`, Trajectories `vessel_id_v1` /
-  `impact_geo_for_v1`, AeroActuator frames name their vessel), but `dynamics_snapshot_v3` and
-  the v2 controller still follow the ACTIVE vessel; a non-active booster reads its own state
-  through `track_vessel_v3`, and Trajectories predicts the active vessel only.
+  (refactor R3: Control v2, Stock and Tower `_v2`, AeroActuator frames name their vessel), but
+  `dynamics_snapshot_v3` and the v2 controller still follow the ACTIVE vessel; a non-active booster
+  reads its own state through `track_vessel_v3`.
 - SurfaceModelV1 assumes, for its armed mode, that a surface answers the ctrlState of the SAME
   step's fly-by-wire; it MEASURES it (the targets, and a fly-by-wire probe of `liftForce`) and
   does not engage until it is established. If KSP runs the parts' `FixedUpdate` before

@@ -27,9 +27,11 @@ namespace KRPC.Bridge.Control
     [KRPCService (Name = "Control", GameScene = GameScene.Flight)]
     public static partial class ControlService
     {
+        /// <summary>Always true once the Control service has loaded: it resolves nothing by reflection.</summary>
         [KRPCProperty]
         public static bool Available { get { return true; } }
 
+        /// <summary>Returns "pong": a round trip that reads and writes nothing in the game.</summary>
         [KRPCProcedure]
         public static string Ping ()
         {

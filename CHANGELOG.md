@@ -4,6 +4,78 @@ All notable changes to KRPC.Bridge. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] — 2026-12-02
+
+**kRPC 0.8.** This release is built against kRPC 0.8.0 and needs it: it does not load on kRPC 0.7.x (stay on
+KRPC.Bridge 2.1.0 there). kRPC 0.8 speaks a new protocol, so your Python client must be 0.8 as well:
+`pip install "krpc>=0.8,<0.9"`.
+
+**Upgrading from 2.1.0.** Delete the old `GameData/KRPC.Bridge` folder before you unzip the new one. If you
+update by hand instead, delete `GameData/KRPC.Bridge/Plugins/KRPC.Bridge.Trajectories.dll` and its `.xml`
+yourself: kRPC 0.8 ships its own `Trajectories` service under the same name, and a service declared by two
+assemblies is refused by kRPC 0.8. Install `TowerCatch-2.0.0.zip` too if you use a tower (delete
+`GameData/TowerCatch` of 1.x first): TowerCatch 1.x is built against kRPC 0.7 and does not load next to this
+release.
+
+### Removed
+
+- **The Trajectories service of the bridge (`conn.trajectories`) and its plugin `KRPC.Bridge.Trajectories.dll`.**
+  kRPC 0.8 ships its own `Trajectories` service (`KRPC.Trajectories.dll`: the predicted trajectory and impact
+  point, the target, the descent profile), with the same name: the two cannot both load. Use kRPC's. It is not
+  the same interface: kRPC's takes reference frames and returns positions and velocities (`impact_position`,
+  `impact_velocity`, `patches`), where the bridge's returned latitude, longitude and altitude
+  (`get_impact_geo`), the time to impact, and read Trajectories' settings by name.
+
+### Added
+
+Every addition below is read-only or born closed: without the new mode bit or flag, every existing procedure
+answers as in 2.1.0.
+
+- **The vehicle model, read-only** (`conn.control`): `authority_v1` gives the control authority per body axis
+  and per sense (N·m about the current centre of mass) of each family of effectors (gimbals at the given
+  pressure, RCS, reaction wheels, control surfaces) and in total; `mass_properties_v1` gives the mass, the
+  centre of mass, the full inertia tensor, their rates while propellant drains, and for each decoupler the mass
+  properties of both sides.
+- **`conn.control.attitude_gains_v1`**: the gains the AttitudeV1 loop of a vessel flies with, read-only.
+- **`conn.control.mount_check_v1`**: for each control surface, the sign of command → deflection → torque for a
+  flow from the nose and from the engines, so a surface mounted for the other flow can be found; and
+  **`conn.ident.part_persistent_ids`**, the parts' `persistentId` in one call.
+- **Control surfaces in AttitudeV1**, three born-closed flags of `attitude_surfaces_v1`: 64 keeps out of the law a
+  surface that opposes the other effectors, 512 (with 64) holds such a surface neutral, 128 engages a surface on
+  the axes its effectiveness was proven on only, and 256 lets a roll command alone through the surfaces.
+- **The lateral force: a request as a wanted nose** (`attitude_translation_v1` / `v2`, mode bit 64, born closed):
+  the layer multiplies the requested horizontal direction by the thrust acceleration of the physics step itself.
+- **NodeGuardV1, the watchdog of a node burn** (`arm_node_guard_v1`, `heartbeat_node_guard_v1`,
+  `disarm_node_guard_v1`, `node_guard_state_v1`): armed with the protocol v2 token, it integrates the measured
+  delta-v at every physics step and cuts the engines (and holds the RCS translation axes it was given) on the
+  first of: the delta-v reached, a deadline, a cone, a missed heartbeat, a change of vessel or the loss of the
+  lease.
+- **PlacementV1, put the active vessel on a given state** (`placement_status_v1`, `placement_surface_v1`,
+  `placement_orbit_v1`, and around another body `placement_surface_body_v1`, `placement_orbit_body_v1`):
+  through KSP's own `FlightGlobals.SetShipOrbit`. A dry run unless `mode` bit 1 is set; another body needs bit 4
+  as well.
+- Documentation: one reference page per service under `docs/services/`, each opening with the same card (what
+  it does, whether it writes in the game, its layouts, its born-closed flags, its refusals, an example, its
+  tests); `docs/API.md` is their index.
+
+### Changed
+
+- **Built against kRPC 0.8.0** (every assembly 3.0.0.0). No existing procedure, property or argument changes:
+  kRPC 0.8's scanner accepts every signature of the bridge and of TowerCatch as they are.
+- **`TowerCatch` 2.0.0**: its plugin is built against kRPC 0.8 and needs `KRPC.Bridge` 3.0.0. Its services
+  (`conn.tower`, `conn.tower_site`) do not change. A second tower craft, `Tour Catch G`, places the rails further
+  out for a 7.5 m core, with its own arm parts (`TG_TowerHingeG`, `TG_TowerArmG`, `TG_TowerTrussG`,
+  `TG_TowerRailG`: copies of the original parts with `breakingForce` and `breakingTorque` 1000), which hold a
+  heavy booster without Kerbal Joint Reinforcement; and a catch pin for that core, `TG_CatchPin75`.
+  `Tour Catch v5` is unchanged.
+- **CKAN.** `KRPC-Bridge` 3.0.0 and `TowerCatch` 2.0.0 depend on `kRPC` v0.8.0; `TowerCatch` 2.0.0 depends on
+  `KRPC-Bridge` 3.0.0, and `KRPC-Bridge` 3.0.0 conflicts with `TowerCatch` up to 1.1.0 (built against kRPC 0.7).
+- **Build.** The signature scan also refuses a service named like one of kRPC's own (read from the schema files
+  kRPC ships in `GameData/kRPC`), and a scanner that crashes now fails the build. Each `manifest.json` says which
+  kRPC the DLLs were built against. Ratchets (`tools/check_ratchets.py`): no C# file over 1 500 lines, no method
+  over 200, every kRPC member documented, a `List` never an array, every layout recorded.
+- **License notice.** `NOTICE` now says which plugins link against `KRPC.SpaceCenter` and under which license.
+
 ## [2.1.0] — 2026-10-25
 
 MechJeb leaves the bridge, and the booster catch tower becomes one optional package, complete:
